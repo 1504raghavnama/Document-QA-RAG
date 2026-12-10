@@ -8,3 +8,6 @@ python-multipart
 google-genai
 PyMuPDF
 chromadb
+python-docx
+pytesseract
+Pillow

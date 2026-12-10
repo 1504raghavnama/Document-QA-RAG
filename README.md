@@ -1,7 +1,7 @@
 # Document Q&A Assistant — RAG
 
 A production-oriented **Document Question Answering Assistant** built on **Retrieval-Augmented Generation (RAG)**.
-Upload documents, ask questions, and get answers grounded in your files, with **page-level citations** and an honest **"I don't know"** when the documents don't contain the answer.
+Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, and get answers grounded in your files, with **page-level citations** and an honest **"I don't know"** when the documents don't contain the answer.
 
 > **Status:** 🚧 Active development. The core RAG pipeline (ingest → embed → retrieve → grounded answer) is working. See [Roadmap](#roadmap).
 
@@ -30,6 +30,8 @@ Upload documents, ask questions, and get answers grounded in your files, with **
 | Capability | Status |
 |---|---|
 | PDF ingestion with page-level text extraction | ✅ |
+| DOCX, TXT and Markdown ingestion | ✅ |
+| OCR fallback for scanned PDF pages (Tesseract) | ✅ |
 | Word-aligned chunking with configurable size & overlap | ✅ |
 | Gemini embeddings (`gemini-embedding-001`) | ✅ |
 | Persistent vector store (ChromaDB, cosine similarity) | ✅ |
@@ -39,7 +41,6 @@ Upload documents, ask questions, and get answers grounded in your files, with **
 | Upload / list / delete documents via REST API | ✅ |
 | Filter questions to a single document | ✅ |
 | Offline test suite (Gemini mocked) + opt-in live tests | ✅ |
-| DOCX / TXT / Markdown ingestion, OCR for scanned PDFs | 🔜 |
 | Hybrid retrieval (BM25 + dense) and reranking | 🔜 |
 | RAG evaluation, Web UI, Docker | 🔜 |
 
@@ -50,7 +51,7 @@ Upload documents, ask questions, and get answers grounded in your files, with **
 ```mermaid
 flowchart LR
     subgraph Ingestion
-        A[POST /documents] --> B[DocumentService<br/>PDF → pages]
+        A[POST /documents] --> B[DocumentService<br/>loader by file type<br/>+ OCR fallback]
         B --> C[ChunkingService<br/>pages → chunks]
         C --> D[EmbeddingService<br/>Gemini embeddings]
         D --> E[(ChromaDB)]
@@ -65,7 +66,7 @@ flowchart LR
     end
 ```
 
-1. **Ingest:** the uploaded PDF is split into pages, each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
+1. **Ingest:** the uploaded file is turned into pages by a format-specific loader (scanned PDF pages go through OCR), each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
 2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`), the top-k most similar chunks are fetched, and anything below `MIN_SIMILARITY` is dropped.
 3. **Answer:** the surviving chunks are numbered `[1]…[n]` and passed to Gemini with strict instructions to answer only from them and cite each fact. The response lists every source, flagging which ones the answer actually cited.
 
@@ -93,7 +94,13 @@ Document-QA-RAG/
 │   │   ├── rag.py                 # Ask/Ingest/Source schemas
 │   │   └── chat.py                # ChatRequest, ChatResponse
 │   ├── services/
-│   │   ├── document_service.py    # PDF → pages
+│   │   ├── document_service.py    # Picks a loader by file type
+│   │   ├── loaders/
+│   │   │   ├── pdf_loader.py      # PDF + OCR fallback
+│   │   │   ├── docx_loader.py     # Word paragraphs + tables
+│   │   │   ├── text_loader.py     # TXT / Markdown, encoding detection
+│   │   │   ├── registry.py        # Extension → loader
+│   │   │   └── base.py            # Loader interface, section paging
 │   │   ├── chunking_service.py    # pages → chunks
 │   │   ├── embedding_service.py   # Gemini embeddings
 │   │   └── llm_service.py         # Gemini text generation
@@ -129,7 +136,8 @@ Document-QA-RAG/
 | Language | Python 3.10+ |
 | API | FastAPI, Uvicorn, python-multipart |
 | Validation & settings | Pydantic v2, pydantic-settings |
-| PDF parsing | PyMuPDF |
+| File parsing | PyMuPDF (PDF), python-docx (Word) |
+| OCR | Tesseract via pytesseract |
 | Embeddings & LLM | Google Gemini (`google-genai` SDK) |
 | Vector store | ChromaDB (persistent, cosine) |
 | Testing | pytest, FastAPI `TestClient` |
@@ -142,6 +150,10 @@ Document-QA-RAG/
 
 - Python **3.10+**
 - A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/)
+- *(Optional, for scanned PDFs)* **Tesseract OCR**
+  - Windows: install from the [UB Mannheim builds](https://github.com/UB-Mannheim/tesseract/wiki), then either add it to `PATH` or set `TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe` in `.env`
+  - macOS: `brew install tesseract` · Ubuntu: `sudo apt install tesseract-ocr`
+  - Without Tesseract everything else works; image-only pages are skipped with a warning.
 
 ### Installation
 
@@ -188,6 +200,12 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `EMBEDDING_BATCH_SIZE` | `100` | Texts per embedding request |
 | `CHUNK_SIZE` | `500` | Max characters per chunk |
 | `CHUNK_OVERLAP` | `50` | Characters carried between chunks (`< CHUNK_SIZE`) |
+| `TEXT_PAGE_CHARS` | `3000` | Section size for DOCX/TXT/MD (they have no real pages) |
+| `OCR_ENABLED` | `true` | OCR scanned PDF pages |
+| `OCR_LANGUAGE` | `eng` | Tesseract language(s), e.g. `eng+hin` |
+| `OCR_DPI` | `300` | Render resolution for OCR |
+| `OCR_MIN_CHARS` | `10` | Pages with less text than this are OCR'd |
+| `TESSERACT_CMD` | *(empty)* | Path to `tesseract` if not on `PATH` |
 | `DATA_DIR` | `data` | Holds `uploads/` and `chroma/` |
 | `COLLECTION_NAME` | `documents` | ChromaDB collection |
 | `MAX_UPLOAD_MB` | `20` | Upload size limit |
@@ -222,17 +240,19 @@ The server starts without an API key; Gemini clients are created on first use.
 
 ### `POST /documents` — upload and index a file
 
-Multipart form with a `file` field. Supported: `.pdf`.
+Multipart form with a `file` field. Supported: `.pdf`, `.docx`, `.txt`, `.md`, `.markdown`.
 
 ```bash
 curl -F "file=@tests/fixtures/sample.pdf" http://127.0.0.1:8000/documents
 ```
 
 ```json
-{ "document_name": "sample.pdf", "pages": 2, "chunks": 2 }
+{ "document_name": "sample.pdf", "pages": 2, "chunks": 2, "ocr_pages": 0 }
 ```
 
-Uploading a file with an existing name replaces the old version.
+Uploading a file with an existing name replaces the old version. `ocr_pages` counts pages read with OCR.
+
+> For DOCX, TXT and Markdown, `page_number` in sources is a **section number**: text is grouped into ~`TEXT_PAGE_CHARS`-character sections along paragraph boundaries.
 
 ### `GET /documents` — list indexed documents
 
@@ -305,7 +325,10 @@ When nothing relevant is found:
 
 | Component | File | Responsibility |
 |---|---|---|
-| `DocumentService` | `services/document_service.py` | PDF → `DocumentPage` list (1-based pages) |
+| `DocumentService` | `services/document_service.py` | Picks a loader by extension → `DocumentPage` list |
+| `PdfLoader` | `services/loaders/pdf_loader.py` | Text layer per page; OCR when a page has under `OCR_MIN_CHARS` characters |
+| `DocxLoader` | `services/loaders/docx_loader.py` | Paragraphs and table rows (`cell | cell`) in document order |
+| `TextLoader` | `services/loaders/text_loader.py` | TXT/MD with BOM, UTF-8, cp1252 and latin-1 handling |
 | `ChunkingService` | `services/chunking_service.py` | Word-aligned overlapping chunks, never across pages. IDs: `<doc>-<page>-<n>` |
 | `EmbeddingService` | `services/embedding_service.py` | Batched Gemini embeddings, separate task types for documents and queries |
 | `LLMService` | `services/llm_service.py` | Gemini text generation |
@@ -339,11 +362,11 @@ pytest -m integration     # live Gemini tests (needs GEMINI_API_KEY)
 
 | Suite | Covers | Network |
 |---|---|---|
-| `tests/unit` | Extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
+| `tests/unit` | PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
 | `tests/api` | Full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
 | `tests/integration` | Real Gemini generation and embedding calls | Yes |
 
-Offline tests use a deterministic bag-of-words `FakeEmbedder` and a `FakeLLM` (see `tests/conftest.py`), so retrieval behaves realistically without API calls.
+OCR tests are skipped automatically if Tesseract isn't installed. Offline tests use a deterministic bag-of-words `FakeEmbedder` and a `FakeLLM` (see `tests/conftest.py`), so retrieval behaves realistically without API calls.
 
 ---
 
@@ -356,8 +379,8 @@ Offline tests use a deterministic bag-of-words `FakeEmbedder` and a `FakeLLM` (s
 - [x] Upload / list / delete endpoints
 - [x] Relevance-gated retrieval
 - [x] Grounded answers with page citations and fallbacks
-- [ ] DOCX, TXT, Markdown loaders
-- [ ] OCR fallback for scanned PDFs
+- [x] DOCX, TXT, Markdown loaders
+- [x] OCR fallback for scanned PDFs
 - [ ] Hybrid retrieval (BM25 + dense) and reranking
 - [ ] RAG evaluation (faithfulness, answer relevance, context precision)
 - [ ] Web UI

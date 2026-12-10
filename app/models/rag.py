@@ -17,6 +17,7 @@ class IngestResponse(BaseModel):
     document_name: str
     pages: int
     chunks: int
+    ocr_pages: int = 0  # pages whose text came from OCR
 
 
 class DocumentInfo(BaseModel):

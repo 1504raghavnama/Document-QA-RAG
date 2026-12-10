@@ -10,10 +10,10 @@ from app.core.exceptions import DocumentNotFoundError
 from app.models.rag import DocumentInfo, IngestResponse
 from app.rag.ingestion import IngestionPipeline
 from app.rag.vector_store import VectorStore
+from app.services.loaders import SUPPORTED_EXTENSIONS
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-SUPPORTED_EXTENSIONS = {".pdf"}
 
 
 def _safe_name(filename: str | None) -> str:

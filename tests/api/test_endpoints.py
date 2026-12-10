@@ -121,3 +121,30 @@ def test_ask_can_filter_by_document(client, sample_pdf):
     body = client.post("/ask", json={"question": "refund within 30 days", "document_name": "b.pdf"}).json()
 
     assert {s["document_name"] for s in body["sources"]} == {"b.pdf"}
+
+
+def test_upload_docx_and_ask(client, sample_docx):
+    with open(sample_docx, "rb") as f:
+        upload = client.post("/documents", files={"file": ("policy.docx", f)})
+    assert upload.status_code == 201
+
+    body = client.post("/ask", json={"question": "How many days of paid leave per year?"}).json()
+    assert body["grounded"] is True
+    assert body["sources"][0]["document_name"] == "policy.docx"
+
+
+def test_upload_markdown(client, tmp_path):
+    md = tmp_path / "faq.md"
+    md.write_text("# FAQ\n\nSupport is available 24/7.")
+    with open(md, "rb") as f:
+        assert client.post("/documents", files={"file": ("faq.md", f)}).status_code == 201
+
+
+def test_upload_scanned_pdf_reports_ocr_pages(client, scanned_pdf):
+    import shutil
+
+    if shutil.which("tesseract") is None:
+        pytest.skip("Tesseract not installed")
+    response = _upload(client, scanned_pdf)
+    assert response.status_code == 201
+    assert response.json()["ocr_pages"] == 1
