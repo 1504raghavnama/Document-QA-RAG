@@ -8,7 +8,15 @@ from app.rag.retriever import Retriever
 from app.services.llm_service import LLMService
 
 CITATION_PATTERN = re.compile(r"\[(\d+)\]")
+NON_LETTERS = re.compile(r"[^a-z ]+")
 SNIPPET_LENGTH = 200
+
+
+def _normalise(text: str) -> str:
+    """Lower-case, unify "don't"/"do not" and drop punctuation so fallback detection
+    survives curly apostrophes and missing full stops."""
+    text = text.lower().replace("\u2019", "'").replace("don't", "do not")
+    return " ".join(NON_LETTERS.sub(" ", text).split())
 
 
 class QAPipeline:
@@ -26,7 +34,7 @@ class QAPipeline:
         answer = self.llm.generate(build_grounded_prompt(question, chunks)).strip()
 
         # Generation fallback: model said it can't answer, or returned nothing
-        if not answer or FALLBACK_ANSWER.lower() in answer.lower():
+        if not answer or _normalise(FALLBACK_ANSWER) in _normalise(answer):
             return AskResponse(answer=FALLBACK_ANSWER, grounded=False, sources=[])
 
         cited = {int(n) for n in CITATION_PATTERN.findall(answer)}

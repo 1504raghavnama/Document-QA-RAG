@@ -23,15 +23,19 @@ class VectorStore:
         if not chunks:
             return
 
-        self.collection.upsert(
-            ids=[chunk.chunk_id for chunk in chunks],
-            embeddings=embeddings,
-            documents=[chunk.text for chunk in chunks],
-            metadatas=[
-                {"document_name": chunk.document_name, "page_number": chunk.page_number}
-                for chunk in chunks
-            ],
-        )
+        # Chroma rejects batches above its max size, so write in slices
+        batch_size = self.client.get_max_batch_size()
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start : start + batch_size]
+            self.collection.upsert(
+                ids=[chunk.chunk_id for chunk in batch],
+                embeddings=embeddings[start : start + batch_size],
+                documents=[chunk.text for chunk in batch],
+                metadatas=[
+                    {"document_name": chunk.document_name, "page_number": chunk.page_number}
+                    for chunk in batch
+                ],
+            )
 
     def search(
         self,

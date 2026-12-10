@@ -121,3 +121,20 @@ def test_ask_can_filter_by_document(client, sample_pdf):
     body = client.post("/ask", json={"question": "refund within 30 days", "document_name": "b.pdf"}).json()
 
     assert {s["document_name"] for s in body["sources"]} == {"b.pdf"}
+
+
+def test_failed_reupload_keeps_previous_file_and_index(client, sample_pdf, empty_pdf):
+    _upload(client, sample_pdf, name="policy.pdf")
+    stored = (settings.upload_dir / "policy.pdf").read_bytes()
+
+    assert _upload(client, empty_pdf, name="policy.pdf").status_code == 422
+
+    assert (settings.upload_dir / "policy.pdf").read_bytes() == stored
+    assert client.get("/documents").json()[0]["chunks"] > 0
+    assert [p.name for p in settings.upload_dir.iterdir()] == ["policy.pdf"]  # no temp files left
+
+
+def test_case_only_name_conflict_rejected(client, sample_pdf):
+    _upload(client, sample_pdf, name="Report.pdf")
+    assert _upload(client, sample_pdf, name="report.pdf").status_code == 409
+    assert _upload(client, sample_pdf, name="Report.pdf").status_code == 201

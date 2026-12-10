@@ -63,3 +63,13 @@ def test_prompt_contains_numbered_context_and_rules():
     assert "[2] (source: p.pdf, page 2)\nBeta text" in prompt
     assert FALLBACK_ANSWER in prompt
     assert prompt.rstrip().endswith("Answer:")
+
+
+def test_fallback_detection_tolerates_variants():
+    for reply in (
+        "I don’t know based on the provided documents.",
+        "I don't know based on the provided documents",
+        "I do not know based on the provided documents.",
+    ):
+        response = QAPipeline(StubRetriever([_chunk(1)]), FakeLLM(reply)).ask("q")
+        assert response.grounded is False, reply

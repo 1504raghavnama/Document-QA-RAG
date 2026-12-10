@@ -232,7 +232,7 @@ curl -F "file=@tests/fixtures/sample.pdf" http://127.0.0.1:8000/documents
 { "document_name": "sample.pdf", "pages": 2, "chunks": 2 }
 ```
 
-Uploading a file with an existing name replaces the old version.
+Uploading a file with an existing name replaces the old version (names are matched case-insensitively, since Windows file names are).
 
 ### `GET /documents` — list indexed documents
 
@@ -256,6 +256,14 @@ Removes the document's chunks and stored file. Returns `204`.
 curl -X POST http://127.0.0.1:8000/ask \
   -H "Content-Type: application/json" \
   -d '{"question": "How long do customers have to request a refund?"}'
+```
+
+On Windows (PowerShell), or just use Swagger UI at `/docs`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask `
+  -ContentType "application/json" `
+  -Body '{"question": "How long do customers have to request a refund?"}'
 ```
 
 ```json
@@ -294,10 +302,11 @@ When nothing relevant is found:
 |---|---|
 | `400` | Missing file name |
 | `404` | Deleting an unknown document |
+| `409` | A document with the same name in different letter case exists |
 | `413` | File larger than `MAX_UPLOAD_MB` |
 | `415` | Unsupported file type |
 | `422` | Invalid request body, or a file with no extractable text |
-| `502` | Gemini call failed (bad key, quota, network) |
+| `502` | Gemini call failed or `GEMINI_API_KEY` is missing (bad key, quota, network) |
 
 ---
 
@@ -325,7 +334,7 @@ Every service takes its Gemini client as an optional argument, and every API dep
 3. **Grounded prompt:** the model is told to use only the numbered passages, cite them, and reply with an exact fallback sentence otherwise.
 4. **Generation fallback:** an empty reply or the fallback sentence is returned as `grounded: false` with no sources.
 5. **Citation tracking:** each source has `cited: true/false`, so clients can show only what the answer relied on.
-6. **Safe re-indexing:** embeddings are computed before old chunks are removed, so a failed Gemini call never wipes existing data.
+6. **Safe re-indexing:** a new upload is saved to a temp file and its embeddings are computed before the old chunks or file are replaced, so a failed upload never wipes existing data.
 
 ---
 
