@@ -1,24 +1,18 @@
+"""FastAPI entry point. Run with: uvicorn app.main:app --reload"""
+
 from fastapi import FastAPI
-from pydantic import BaseModel
 
-from app.services.llm_service import LLMService
+from app.api.router import api_router
+from app.core.config import settings
 
-app=FastAPI(
-    title="Document Q&A Assistnat",
-    version="0.1.0",
-)
 
-class ChatRequest(BaseModel):
-    prompt: str
+def create_app() -> FastAPI:
+    application = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+    )
+    application.include_router(api_router)
+    return application
 
-llm_service=LLMService()
 
-@app.get("/health")
-def health_check():
-    return {"status": "healthy"}
-
-@app.post("/chat")
-def chat(request: ChatRequest):
-    response=llm_service.generate(request.prompt)
-
-    return {"response": response}
+app = create_app()
