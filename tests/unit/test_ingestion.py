@@ -45,3 +45,17 @@ def test_custom_document_name(sample_pdf, fake_embedder, vector_store):
 
     assert result.document_name == "policy.pdf"
     assert vector_store.list_documents()[0].document_name == "policy.pdf"
+
+
+def test_wrong_embedding_count_keeps_existing_data(sample_pdf, fake_embedder, vector_store):
+    _pipeline(fake_embedder, vector_store).ingest(sample_pdf)
+    before = vector_store.count()
+
+    class ShortEmbedder:
+        def embed_documents(self, texts):
+            return []
+
+    with pytest.raises(ExternalServiceError):
+        _pipeline(ShortEmbedder(), vector_store).ingest(sample_pdf)
+
+    assert vector_store.count() == before

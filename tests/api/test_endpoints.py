@@ -148,3 +148,20 @@ def test_upload_scanned_pdf_reports_ocr_pages(client, scanned_pdf):
     response = _upload(client, scanned_pdf)
     assert response.status_code == 201
     assert response.json()["ocr_pages"] == 1
+
+
+def test_failed_reupload_keeps_previous_file_and_index(client, sample_pdf, empty_pdf):
+    _upload(client, sample_pdf, name="policy.pdf")
+    stored = (settings.upload_dir / "policy.pdf").read_bytes()
+
+    assert _upload(client, empty_pdf, name="policy.pdf").status_code == 422
+
+    assert (settings.upload_dir / "policy.pdf").read_bytes() == stored
+    assert client.get("/documents").json()[0]["chunks"] > 0
+    assert [p.name for p in settings.upload_dir.iterdir()] == ["policy.pdf"]  # no temp files left
+
+
+def test_case_only_name_conflict_rejected(client, sample_pdf):
+    _upload(client, sample_pdf, name="Report.pdf")
+    assert _upload(client, sample_pdf, name="report.pdf").status_code == 409
+    assert _upload(client, sample_pdf, name="Report.pdf").status_code == 201

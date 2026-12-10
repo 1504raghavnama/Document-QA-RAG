@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from app.core.exceptions import ExternalServiceError
+
 from app.models.rag import IngestResponse
 from app.rag.vector_store import VectorStore
 from app.services.chunking_service import ChunkingService
@@ -29,6 +31,8 @@ class IngestionPipeline:
         chunks = self.chunking_service.chunk_pages(pages)
         # Embed before touching the store, so a failed API call leaves old data intact
         embeddings = self.embedder.embed_documents([chunk.text for chunk in chunks])
+        if len(embeddings) != len(chunks):
+            raise ExternalServiceError("Embedding service returned the wrong number of vectors.")
 
         # Re-uploading a document replaces its previous chunks
         self.vector_store.delete_document(name)
