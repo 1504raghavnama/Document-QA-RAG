@@ -3,6 +3,7 @@
 from google import genai
 
 from app.core.config import settings
+from app.core.exceptions import ExternalServiceError
 
 
 class LLMService:
@@ -13,8 +14,12 @@ class LLMService:
 
     def generate(self, prompt: str) -> str:
         """Send a prompt to Gemini and return the text reply."""
-        response = self.client.models.generate_content(
-            model=self.model,
-            contents=prompt,
-        )
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+            )
+        except Exception as exc:  # SDK raises several error types
+            raise ExternalServiceError(f"LLM request failed: {exc}") from exc
+
         return response.text or ""

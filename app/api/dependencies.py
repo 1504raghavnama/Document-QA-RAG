@@ -1,11 +1,60 @@
-"""FastAPI dependency providers (overridable in tests)."""
+"""FastAPI dependency providers (overridable in tests).
+
+Services are created lazily on first use, so the app can start without an API key.
+"""
 
 from functools import lru_cache
 
+from fastapi import Depends
+
+from app.core.config import settings
+from app.rag.ingestion import IngestionPipeline
+from app.rag.qa import QAPipeline
+from app.rag.retriever import Retriever
+from app.rag.vector_store import VectorStore
+from app.services.chunking_service import ChunkingService
+from app.services.document_service import DocumentService
+from app.services.embedding_service import EmbeddingService
 from app.services.llm_service import LLMService
 
 
 @lru_cache
 def get_llm_service() -> LLMService:
-    # Created lazily on first request, so the app can start without an API key
     return LLMService()
+
+
+@lru_cache
+def get_embedding_service() -> EmbeddingService:
+    return EmbeddingService()
+
+
+@lru_cache
+def get_vector_store() -> VectorStore:
+    settings.chroma_dir.mkdir(parents=True, exist_ok=True)
+    return VectorStore(settings.chroma_dir, settings.collection_name)
+
+
+def get_ingestion_pipeline(
+    embedder: EmbeddingService = Depends(get_embedding_service),
+    vector_store: VectorStore = Depends(get_vector_store),
+) -> IngestionPipeline:
+    return IngestionPipeline(
+        document_service=DocumentService(),
+        chunking_service=ChunkingService(),
+        embedder=embedder,
+        vector_store=vector_store,
+    )
+
+
+def get_qa_pipeline(
+    embedder: EmbeddingService = Depends(get_embedding_service),
+    vector_store: VectorStore = Depends(get_vector_store),
+    llm: LLMService = Depends(get_llm_service),
+) -> QAPipeline:
+    retriever = Retriever(
+        embedder=embedder,
+        vector_store=vector_store,
+        top_k=settings.top_k,
+        min_similarity=settings.min_similarity,
+    )
+    return QAPipeline(retriever=retriever, llm=llm)
