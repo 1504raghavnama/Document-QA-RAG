@@ -143,3 +143,15 @@ def test_chunking_service_uses_settings():
 
     assert chunking_service.chunk_size == 500
     assert chunking_service.chunk_overlap == 50
+
+def test_chunk_ids_are_sequential_per_page():
+    page = DocumentPage(
+        document_name="ids.pdf",
+        page_number=3,
+        text="one two three four five six seven eight nine ten " * 5,
+    )
+
+    chunks = ChunkingService(chunk_size=40, chunk_overlap=10).chunk_pages([page])
+
+    expected = [f"ids.pdf-3-{n}" for n in range(1, len(chunks) + 1)]
+    assert [c.chunk_id for c in chunks] == expected

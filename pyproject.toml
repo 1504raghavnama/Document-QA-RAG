@@ -1,0 +1,15 @@
+[project]
+name = "document-qa-rag"
+version = "0.1.0"
+description = "Document Question Answering Assistant built with Retrieval-Augmented Generation (RAG)."
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+# Lets tests import the `app` package without installing it
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "integration: tests that call external services (need GEMINI_API_KEY)",
+]
+# Live API tests are skipped by default; run them with `pytest -m integration`
+addopts = "-m 'not integration'"
