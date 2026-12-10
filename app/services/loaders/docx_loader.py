@@ -36,5 +36,14 @@ class DocxLoader:
                 yield item.text
             elif isinstance(item, Table):
                 for row in item.rows:
-                    # " | " keeps cell boundaries readable for the LLM
-                    yield " | ".join(cell.text.strip() for cell in row.cells)
+                    cells = []
+                    previous = None
+                    for cell in row.cells:
+                        # Merged cells are returned once per grid column; keep one copy
+                        if previous is not None and cell._tc is previous._tc:
+                            continue
+                        cells.append(cell.text.strip())
+                        previous = cell
+                    if any(cells):  # skip fully empty rows
+                        # " | " keeps cell boundaries readable for the LLM
+                        yield " | ".join(cells)

@@ -31,6 +31,8 @@ class PdfLoader:
         try:
             # Context manager guarantees the file handle is closed on every path
             with pymupdf.open(path) as document:
+                if document.needs_pass:
+                    raise DocumentProcessingError("The PDF is password-protected. Remove the password and upload again.")
                 pages = []
                 for index, page in enumerate(document):
                     text, used_ocr = self._page_text(page)

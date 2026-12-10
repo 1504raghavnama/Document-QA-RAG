@@ -151,7 +151,7 @@ Document-QA-RAG/
 - Python **3.10+**
 - A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/)
 - *(Optional, for scanned PDFs)* **Tesseract OCR**
-  - Windows: install from the [UB Mannheim builds](https://github.com/UB-Mannheim/tesseract/wiki), then either add it to `PATH` or set `TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe` in `.env`
+  - Windows: install from the [UB Mannheim builds](https://github.com/UB-Mannheim/tesseract/wiki), then either add it to `PATH` or set `TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe` in `.env` (forward slashes, no quotes)
   - macOS: `brew install tesseract` · Ubuntu: `sudo apt install tesseract-ocr`
   - Without Tesseract everything else works; image-only pages are skipped with a warning.
 

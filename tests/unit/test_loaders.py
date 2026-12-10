@@ -156,3 +156,33 @@ def test_utf16_notepad_file(tmp_path):
     path.write_bytes("Hindi: नमस्ते".encode("utf-16"))  # includes BOM
 
     assert service.extract_text(path)[0].text == "Hindi: नमस्ते"
+
+
+def test_password_protected_pdf(tmp_path):
+    import pymupdf
+
+    path = tmp_path / "locked.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 72), "secret")
+        document.save(path, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw")
+
+    with pytest.raises(DocumentProcessingError, match="password-protected"):
+        service.extract_text(path)
+
+
+def test_docx_merged_cells_and_empty_rows(tmp_path):
+    import docx
+
+    document = docx.Document()
+    table = document.add_table(rows=3, cols=3)
+    header = table.cell(0, 0).merge(table.cell(0, 2))
+    header.text = "Quarterly Summary"
+    table.cell(1, 0).text, table.cell(1, 1).text, table.cell(1, 2).text = "Q1", "Q2", "Q3"
+    path = tmp_path / "merged.docx"
+    document.save(path)
+
+    text = service.extract_text(path)[0].text
+
+    assert text.count("Quarterly Summary") == 1
+    assert "Q1 | Q2 | Q3" in text
+    assert "|  |" not in text
