@@ -1,5 +1,6 @@
 """Optional LLM reranker: asks Gemini to order candidate chunks by relevance."""
 
+import json
 import logging
 import re
 
@@ -10,8 +11,8 @@ from app.services.llm_service import LLMService
 logger = logging.getLogger(__name__)
 
 RERANK_PROMPT = """Rank the passages by how well they help answer the question.
-Return ONLY the passage numbers, most relevant first, comma-separated (e.g. 3,1,2).
-Leave out passages that are irrelevant.
+Return ONLY a JSON list of passage numbers, most relevant first, e.g. [3, 1].
+Leave out irrelevant passages. If none are relevant, return [].
 
 Question: {question}
 
@@ -40,17 +41,27 @@ class LLMReranker:
             return chunks
 
         order = self._parse(reply, len(chunks))
-        if not order:
+        if order is None:
             logger.warning("Reranking skipped: could not parse %r", reply[:100])
             return chunks
-        # Chunks the model dropped are treated as irrelevant
+        # Chunks the model left out are treated as irrelevant ([] = none relevant)
         return [chunks[i - 1] for i in order]
 
     @staticmethod
-    def _parse(reply: str, count: int) -> list[int]:
-        """Extract unique, in-range passage numbers in order."""
-        seen: list[int] = []
-        for number in map(int, re.findall(r"\d+", reply)):
-            if 1 <= number <= count and number not in seen:
-                seen.append(number)
-        return seen
+    def _parse(reply: str, count: int) -> list[int] | None:
+        """Read the first JSON list of passage numbers; None if there isn't a valid one."""
+        match = re.search(r"\[[^\[\]]*\]", reply)
+        if not match:
+            return None
+        try:
+            values = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(values, list):
+            return None
+        order: list[int] = []
+        for value in values:
+            # Keep unique, in-range integers in the model's order
+            if isinstance(value, int) and 1 <= value <= count and value not in order:
+                order.append(value)
+        return order

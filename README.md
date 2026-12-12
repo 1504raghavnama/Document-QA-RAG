@@ -68,7 +68,7 @@ flowchart LR
 ```
 
 1. **Ingest:** the uploaded file is turned into pages by a format-specific loader (scanned PDF pages go through OCR), each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
-2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`) and searched two ways: by meaning in ChromaDB and by exact words with a BM25 keyword index (catches codes, names and numbers that embeddings miss). The two ranked lists are merged with Reciprocal Rank Fusion. A chunk survives the relevance gate if its cosine similarity is at least `MIN_SIMILARITY` **or** it contains at least `MIN_KEYWORD_COVERAGE` of the question's terms. Optionally, Gemini then reorders the survivors (`RERANK_ENABLED`), and the top `TOP_K` are kept.
+2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`) and searched two ways: by meaning in ChromaDB and by exact words with a BM25 keyword index (catches codes, names and numbers that embeddings miss). The two ranked lists are merged with Reciprocal Rank Fusion. A chunk survives the relevance gate if its cosine similarity is at least `MIN_SIMILARITY` **or** it contains at least `MIN_KEYWORD_COVERAGE` of the question's terms. Optionally, Gemini then reorders the survivors and drops irrelevant ones (`RERANK_ENABLED`, works in both modes), and the top `TOP_K` are kept.
 3. **Answer:** the surviving chunks are numbered `[1]…[n]` and passed to Gemini with strict instructions to answer only from them and cite each fact. The response lists every source, flagging which ones the answer actually cited.
 
 ---
@@ -352,7 +352,7 @@ When nothing relevant is found:
 | `VectorStore` | `rag/vector_store.py` | ChromaDB upsert / search / filter / delete / list |
 | `IngestionPipeline` | `rag/ingestion.py` | Extract → chunk → embed → replace in store |
 | `Retriever` | `rag/retriever.py` | Dense or hybrid search, relevance gate, optional rerank |
-| `BM25Index` | `rag/keyword_index.py` | Okapi BM25 over all chunks; rebuilt automatically after uploads/deletes |
+| `BM25Index` | `rag/keyword_index.py` | Okapi BM25 over all chunks, kept in memory and rebuilt when the stored chunks change. Handles any script (Hindi, accented text) and keeps codes like `ERR-4012` whole |
 | `reciprocal_rank_fusion` | `rag/fusion.py` | Merges ranked lists: score = Σ 1/(60 + rank) |
 | `LLMReranker` | `rag/reranker.py` | Asks Gemini for a relevance order; keeps original order if the call or parsing fails |
 | `QAPipeline` | `rag/qa.py` | Prompt, generate, detect fallback, map `[n]` citations to sources |
