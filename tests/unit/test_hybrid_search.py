@@ -11,7 +11,8 @@ from tests.conftest import FakeLLM, make_chunk
 # --- Tokenizer / BM25 ---
 
 def test_tokenize_keeps_codes_and_drops_stopwords():
-    assert tokenize("What is error ERR-4012 in v2.1?") == ["error", "err-4012", "v2.1"]
+    # Hyphenated codes stay whole and also yield their parts
+    assert tokenize("What is error ERR-4012 in v2.1?") == ["error", "err-4012", "err", "4012", "v2.1"]
 
 
 def test_bm25_prefers_rare_exact_terms():

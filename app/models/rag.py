@@ -12,6 +12,8 @@ class RetrievedChunk(BaseModel):
     text: str
     score: float  # cosine similarity, higher = more relevant
     keyword_score: float | None = None  # BM25 score (hybrid mode only)
+    context: str = ""  # "Title > page heading" label stored with the chunk
+    kind: str = "text"  # "outline" for the per-document outline chunk
 
 
 class IngestResponse(BaseModel):
