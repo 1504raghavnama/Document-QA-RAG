@@ -97,9 +97,18 @@ def main() -> None:
         )
         runner = EvalRunner(retriever, QAPipeline(retriever, llm), LLMJudge(llm) if args.judge else None)
         print(f"Running {len(dataset.questions)} questions with {label}...")
-        reports.append(runner.run(dataset, label))
+
+        def progress(done: int, total: int, result) -> None:
+            status = f"FAILED: {result.error[:80]}" if result.error else "ok"
+            print(f"  [{done}/{total}] {result.id} {status}")
+
+        reports.append(runner.run(dataset, label, on_progress=progress))
 
     print_table(reports)
+    for report in reports:
+        if report.summary.failed:
+            print(f"\nNote: {report.summary.failed} question(s) failed in {report.label} (Gemini errors) "
+                  "and were left out of its metrics. Rerun later for complete numbers.")
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

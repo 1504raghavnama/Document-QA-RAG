@@ -143,3 +143,32 @@ def test_unanswerable_scoring(fake_embedder, vector_store):
 def test_index_corpus_rejects_empty_folder(tmp_path, fake_embedder, vector_store):
     with pytest.raises(ValueError):
         index_corpus(tmp_path, IngestionPipeline(DocumentService(), ChunkingService(), fake_embedder, vector_store))
+
+
+def test_api_failure_is_recorded_not_raised(fake_embedder, vector_store):
+    from app.core.exceptions import ExternalServiceError
+    from tests.conftest import make_chunk
+
+    chunk = make_chunk("refund within 14 days", name="a.md")
+    vector_store.add_chunks([chunk], fake_embedder.embed_documents([chunk.text]))
+
+    class OverloadedLLM:
+        def generate(self, prompt):
+            raise ExternalServiceError("LLM request failed: 503 UNAVAILABLE")
+
+    retriever = Retriever(fake_embedder, vector_store, top_k=3, min_similarity=0.3)
+    dataset = EvalDataset(name="d", questions=[
+        EvalQuestion(id="q1", question="refund within how many days", relevant=[RelevantSource(document_name="a.md")]),
+        EvalQuestion(id="q2", question="Who is the CEO?", answerable=False),
+    ])
+    seen = []
+
+    report = EvalRunner(retriever, QAPipeline(retriever, OverloadedLLM())).run(
+        dataset, "dense", on_progress=lambda done, total, r: seen.append((done, total, r.id))
+    )
+
+    assert "503" in report.results[0].error
+    assert report.summary.failed == 1
+    assert report.summary.hit_rate is None  # failed question excluded from metrics
+    assert report.summary.refusal_accuracy == 1.0
+    assert seen == [(1, 2, "q1"), (2, 2, "q2")]

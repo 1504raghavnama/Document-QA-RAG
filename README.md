@@ -433,6 +433,8 @@ The corpus is indexed once into `data/eval` (your real index is untouched) and s
 
 `page_number` is optional (any page of the document counts). Unanswerable questions check the "I don't know" fallback.
 
+Temporary Gemini errors (e.g. `503 UNAVAILABLE`, "model is experiencing high demand") are retried automatically. If a question still fails, it is marked `FAILED`, left out of the metrics, and the run continues.
+
 > Cost: each question uses 1 embedding call + 1 answer call, plus 1 per question for `--rerank` and 1 for `--judge`, multiplied by the number of modes.
 
 ---

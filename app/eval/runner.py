@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from app.core.exceptions import ExternalServiceError
 from app.eval.dataset import EvalDataset, EvalQuestion
 from app.eval.judge import LLMJudge
 from app.eval.metrics import fact_recall, is_relevant, reciprocal_rank, safe_mean, source_recall
@@ -31,10 +32,12 @@ class QuestionResult(BaseModel):
     faithfulness: int | None = None
     relevance: int | None = None
     latency_s: float
+    error: str | None = None  # set if Gemini still failed after retries
 
 
 class EvalSummary(BaseModel):
     questions: int
+    failed: int = 0  # questions skipped because of API errors (excluded from metrics)
     answerable: int
     unanswerable: int
     # Retrieval (answerable questions)
@@ -73,9 +76,30 @@ class EvalRunner:
         self.qa = qa
         self.judge = judge
 
-    def run(self, dataset: EvalDataset, label: str) -> EvalReport:
-        results = [self._evaluate(q) for q in dataset.questions]
+    def run(self, dataset: EvalDataset, label: str, on_progress=None) -> EvalReport:
+        results = []
+        for number, question in enumerate(dataset.questions, start=1):
+            result = self._safe_evaluate(question)
+            results.append(result)
+            if on_progress:
+                on_progress(number, len(dataset.questions), result)
         return EvalReport(dataset=dataset.name, label=label, summary=self._summarise(results), results=results)
+
+    def _safe_evaluate(self, item: EvalQuestion) -> QuestionResult:
+        """One API failure shouldn't throw away the whole run: record it and move on."""
+        try:
+            return self._evaluate(item)
+        except ExternalServiceError as exc:
+            return QuestionResult(
+                id=item.id,
+                question=item.question,
+                answerable=item.answerable,
+                answer="",
+                grounded=False,
+                retrieved=[],
+                latency_s=0.0,
+                error=str(exc),
+            )
 
     def _evaluate(self, item: EvalQuestion) -> QuestionResult:
         start = time.perf_counter()
@@ -117,7 +141,9 @@ class EvalRunner:
         return result
 
     @staticmethod
-    def _summarise(results: list[QuestionResult]) -> EvalSummary:
+    def _summarise(all_results: list[QuestionResult]) -> EvalSummary:
+        # Failed questions are reported but left out of every metric
+        results = [r for r in all_results if r.error is None]
         answerable = [r for r in results if r.answerable]
         unanswerable = [r for r in results if not r.answerable]
 
@@ -125,7 +151,8 @@ class EvalRunner:
             return safe_mean([float(v) for v in values if v is not None])
 
         return EvalSummary(
-            questions=len(results),
+            questions=len(all_results),
+            failed=len(all_results) - len(results),
             answerable=len(answerable),
             unanswerable=len(unanswerable),
             hit_rate=rate([r.hit for r in answerable]),
