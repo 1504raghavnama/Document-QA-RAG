@@ -322,7 +322,7 @@
   // ---------- Asking ----------
   function noteHtml(source) {
     return `<div class="note${source.cited ? " cited" : ""}" data-index="${source.index}">
-      <div class="src">[${source.index}] ${escapeHtml(source.document_name)} <span>p. ${source.page_number}</span></div>
+      <div class="src">[${source.index}] ${escapeHtml(source.document_name)} <span>${source.page_number === 0 ? "outline" : "p. " + source.page_number}</span></div>
       <p>${escapeHtml(source.snippet)}${source.snippet.length >= 200 ? "…" : ""}</p></div>`;
   }
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from app.core.exceptions import ExternalServiceError
 
 from app.models.rag import IngestResponse
+from app.rag.overview import add_document_context, build_outline_chunk, document_title
 from app.rag.vector_store import VectorStore
 from app.services.chunking_service import ChunkingService
 from app.services.document_service import DocumentService
@@ -29,8 +30,14 @@ class IngestionPipeline:
 
         pages = self.document_service.extract_text(file_path, document_name=name)
         chunks = self.chunking_service.chunk_pages(pages)
+        # Give each chunk its document title + page heading, so chunks deep inside
+        # the document still "know" which unit/chapter they belong to
+        chunks = add_document_context(chunks, pages)
+        # One outline chunk (title + page headings) answers "name of the unit" / "topics" questions
+        chunks.append(build_outline_chunk(name, document_title(pages), pages))
+
         # Embed before touching the store, so a failed API call leaves old data intact
-        embeddings = self.embedder.embed_documents([chunk.text for chunk in chunks])
+        embeddings = self.embedder.embed_documents([chunk.embedding_text() for chunk in chunks])
         if len(embeddings) != len(chunks):
             raise ExternalServiceError("Embedding service returned the wrong number of vectors.")
 

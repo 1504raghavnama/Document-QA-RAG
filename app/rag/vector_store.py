@@ -39,7 +39,12 @@ class VectorStore:
                 embeddings=embeddings[start : start + batch_size],
                 documents=[chunk.text for chunk in batch],
                 metadatas=[
-                    {"document_name": chunk.document_name, "page_number": chunk.page_number}
+                    {
+                        "document_name": chunk.document_name,
+                        "page_number": chunk.page_number,
+                        "context": chunk.context,
+                        "kind": chunk.kind,
+                    }
                     for chunk in batch
                 ],
             )
@@ -60,10 +65,24 @@ class VectorStore:
             return self._bm25
 
     def all_chunk_texts(self) -> list[tuple[str, str, str]]:
-        """All stored chunks as (chunk_id, document_name, text), for keyword indexing."""
+        """All stored chunks as (chunk_id, document_name, text), for keyword indexing.
+
+        The context label (title > heading) is included so keyword search can match it too.
+        """
         data = self.collection.get(include=["documents", "metadatas"])
         return [
-            (chunk_id, meta["document_name"], text)
+            (chunk_id, meta["document_name"], f"{meta.get('context') or ''}\n{text}".strip())
+            for chunk_id, text, meta in zip(data["ids"], data["documents"], data["metadatas"])
+        ]
+
+    def get_outlines(self, document_name: str | None = None) -> list[RetrievedChunk]:
+        """Outline chunks (one per document), optionally for a single document."""
+        where = {"kind": "outline"}
+        if document_name:
+            where = {"$and": [where, {"document_name": document_name}]}
+        data = self.collection.get(where=where, include=["documents", "metadatas"])
+        return [
+            _to_retrieved(chunk_id, text, meta, score=1.0)
             for chunk_id, text, meta in zip(data["ids"], data["documents"], data["metadatas"])
         ]
 
@@ -73,16 +92,7 @@ class VectorStore:
             return []
         data = self.collection.get(ids=chunk_ids, include=["documents", "metadatas", "embeddings"])
         return [
-            (
-                RetrievedChunk(
-                    chunk_id=chunk_id,
-                    document_name=meta["document_name"],
-                    page_number=int(meta["page_number"]),
-                    text=text,
-                    score=0.0,
-                ),
-                [float(v) for v in embedding],
-            )
+            (_to_retrieved(chunk_id, text, meta, score=0.0), [float(v) for v in embedding])
             for chunk_id, text, meta, embedding in zip(
                 data["ids"], data["documents"], data["metadatas"], data["embeddings"]
             )
@@ -106,13 +116,7 @@ class VectorStore:
 
         # Chroma returns one list per query; we sent a single query
         return [
-            RetrievedChunk(
-                chunk_id=chunk_id,
-                document_name=meta["document_name"],
-                page_number=int(meta["page_number"]),
-                text=text,
-                score=round(1.0 - distance, 4),
-            )
+            _to_retrieved(chunk_id, text, meta, score=round(1.0 - distance, 4))
             for chunk_id, text, meta, distance in zip(
                 result["ids"][0],
                 result["documents"][0],
@@ -138,3 +142,16 @@ class VectorStore:
 
     def count(self) -> int:
         return self.collection.count()
+
+
+def _to_retrieved(chunk_id: str, text: str, meta: dict, score: float) -> RetrievedChunk:
+    """Build a RetrievedChunk from Chroma fields; older chunks may lack context/kind."""
+    return RetrievedChunk(
+        chunk_id=chunk_id,
+        document_name=meta["document_name"],
+        page_number=int(meta["page_number"]),
+        text=text,
+        score=score,
+        context=meta.get("context") or "",
+        kind=meta.get("kind") or "text",
+    )

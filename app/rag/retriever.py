@@ -6,6 +6,7 @@ from typing import Literal
 from app.models.rag import RetrievedChunk
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.keyword_index import term_coverage
+from app.rag.overview import is_overview_question
 from app.rag.reranker import LLMReranker
 from app.rag.vector_store import VectorStore
 from app.services.embedding_service import Embedder
@@ -61,6 +62,15 @@ class Retriever:
 
         if self.reranker:
             candidates = self.reranker.rerank(question, candidates)
+
+        # Overview questions ("name of the unit", "topics", "summary") can't be answered
+        # from a few similar chunks: put the document outline(s) first, skipping the similarity gate
+        if is_overview_question(question):
+            outlines = self.vector_store.get_outlines(document_name)
+            outline_ids = {o.chunk_id for o in outlines}
+            rest = [c for c in candidates if c.chunk_id not in outline_ids]
+            # Outlines are added on top of the k normal chunks, not instead of them
+            return outlines + rest[:k]
         return candidates[:k]
 
     def _hybrid_candidates(
