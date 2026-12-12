@@ -1,0 +1,41 @@
+"""Ingestion pipeline: file -> pages -> chunks -> embeddings -> vector store."""
+
+from pathlib import Path
+
+from app.core.exceptions import ExternalServiceError
+
+from app.models.rag import IngestResponse
+from app.rag.vector_store import VectorStore
+from app.services.chunking_service import ChunkingService
+from app.services.document_service import DocumentService
+from app.services.embedding_service import Embedder
+
+
+class IngestionPipeline:
+    def __init__(
+        self,
+        document_service: DocumentService,
+        chunking_service: ChunkingService,
+        embedder: Embedder,
+        vector_store: VectorStore,
+    ):
+        self.document_service = document_service
+        self.chunking_service = chunking_service
+        self.embedder = embedder
+        self.vector_store = vector_store
+
+    def ingest(self, file_path: str | Path, document_name: str | None = None) -> IngestResponse:
+        name = document_name or Path(file_path).name
+
+        pages = self.document_service.extract_text(file_path, document_name=name)
+        chunks = self.chunking_service.chunk_pages(pages)
+        # Embed before touching the store, so a failed API call leaves old data intact
+        embeddings = self.embedder.embed_documents([chunk.text for chunk in chunks])
+        if len(embeddings) != len(chunks):
+            raise ExternalServiceError("Embedding service returned the wrong number of vectors.")
+
+        # Re-uploading a document replaces its previous chunks
+        self.vector_store.delete_document(name)
+        self.vector_store.add_chunks(chunks, embeddings)
+
+        return IngestResponse(document_name=name, pages=len(pages), chunks=len(chunks))

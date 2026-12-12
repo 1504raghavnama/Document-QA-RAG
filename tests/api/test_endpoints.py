@@ -1,34 +1,140 @@
-from unittest.mock import MagicMock
-
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_llm_service
+from app.api import dependencies as deps
+from app.core.config import settings
 from app.main import app
+from app.rag.prompts import FALLBACK_ANSWER
+from tests.conftest import FakeEmbedder, FakeLLM
 
 
 @pytest.fixture
-def client():
-    # Replace the real LLM with a stub for API tests
-    fake_llm = MagicMock()
-    fake_llm.generate.return_value = "stubbed answer"
-    app.dependency_overrides[get_llm_service] = lambda: fake_llm
-    yield TestClient(app)
+def client(tmp_path, monkeypatch, vector_store):
+    """App wired to fakes and a temp data dir (no network, no real files touched)."""
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    monkeypatch.setattr(settings, "min_similarity", 0.2)
+
+    embedder, llm = FakeEmbedder(), FakeLLM()
+
+    # Swap the real providers for fakes
+    app.dependency_overrides[deps.get_embedding_service] = lambda: embedder
+    app.dependency_overrides[deps.get_vector_store] = lambda: vector_store
+    app.dependency_overrides[deps.get_llm_service] = lambda: llm
+
+    test_client = TestClient(app)
+    test_client.llm = llm
+    yield test_client
     app.dependency_overrides.clear()
 
 
+def _upload(client, path, name=None):
+    with open(path, "rb") as f:
+        return client.post("/documents", files={"file": (name or path.name, f, "application/pdf")})
+
+
 def test_health(client):
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "healthy"}
+    assert client.get("/health").json() == {"status": "healthy"}
 
 
 def test_chat(client):
     response = client.post("/chat", json={"prompt": "hello"})
-    assert response.status_code == 200
-    assert response.json() == {"response": "stubbed answer"}
+    assert response.json() == {"response": client.llm.reply}
 
 
 def test_chat_rejects_empty_prompt(client):
-    response = client.post("/chat", json={"prompt": ""})
+    assert client.post("/chat", json={"prompt": ""}).status_code == 422
+
+
+def test_upload_list_ask_delete_flow(client, sample_pdf):
+    upload = _upload(client, sample_pdf)
+    assert upload.status_code == 201
+    assert upload.json()["pages"] == 2
+
+    assert client.get("/documents").json()[0]["document_name"] == "sample.pdf"
+
+    answer = client.post("/ask", json={"question": "Can customers request a refund within 30 days?"})
+    body = answer.json()
+    assert answer.status_code == 200
+    assert body["grounded"] is True
+    assert body["sources"][0]["page_number"] == 2
+    assert body["sources"][0]["cited"] is True
+
+    assert client.delete("/documents/sample.pdf").status_code == 204
+    assert client.get("/documents").json() == []
+
+
+def test_ask_with_empty_index_returns_fallback(client):
+    body = client.post("/ask", json={"question": "Anything?"}).json()
+    assert body == {"answer": FALLBACK_ANSWER, "grounded": False, "sources": []}
+    assert client.llm.prompts == []
+
+
+def test_unsupported_file_type(client, tmp_path):
+    bad = tmp_path / "notes.exe"
+    bad.write_bytes(b"x")
+    assert _upload(client, bad).status_code == 415
+
+
+def test_path_traversal_name_is_sanitised(client, sample_pdf):
+    response = _upload(client, sample_pdf, name="../../evil.pdf")
+    assert response.status_code == 201
+    assert response.json()["document_name"] == "evil.pdf"
+    assert (settings.upload_dir / "evil.pdf").exists()
+
+
+def test_file_too_large(client, sample_pdf, monkeypatch):
+    monkeypatch.setattr(settings, "max_upload_mb", 0)
+    assert _upload(client, sample_pdf).status_code == 413
+
+
+def test_pdf_without_text_returns_422(client, empty_pdf):
+    response = _upload(client, empty_pdf)
     assert response.status_code == 422
+    assert "No extractable text" in response.json()["detail"]
+
+
+def test_delete_unknown_document_returns_404(client):
+    assert client.delete("/documents/nope.pdf").status_code == 404
+
+
+def test_llm_failure_returns_502(client, sample_pdf, monkeypatch):
+    from app.core.exceptions import ExternalServiceError
+
+    _upload(client, sample_pdf)
+
+    def boom(prompt):
+        raise ExternalServiceError("LLM request failed")
+
+    monkeypatch.setattr(client.llm, "generate", boom)
+    response = client.post("/ask", json={"question": "refund within 30 days?"})
+    assert response.status_code == 502
+
+
+def test_whitespace_question_rejected(client):
+    assert client.post("/ask", json={"question": "   "}).status_code == 422
+
+
+def test_ask_can_filter_by_document(client, sample_pdf):
+    _upload(client, sample_pdf, name="a.pdf")
+    _upload(client, sample_pdf, name="b.pdf")
+
+    body = client.post("/ask", json={"question": "refund within 30 days", "document_name": "b.pdf"}).json()
+
+    assert {s["document_name"] for s in body["sources"]} == {"b.pdf"}
+
+
+def test_failed_reupload_keeps_previous_file_and_index(client, sample_pdf, empty_pdf):
+    _upload(client, sample_pdf, name="policy.pdf")
+    stored = (settings.upload_dir / "policy.pdf").read_bytes()
+
+    assert _upload(client, empty_pdf, name="policy.pdf").status_code == 422
+
+    assert (settings.upload_dir / "policy.pdf").read_bytes() == stored
+    assert client.get("/documents").json()[0]["chunks"] > 0
+    assert [p.name for p in settings.upload_dir.iterdir()] == ["policy.pdf"]  # no temp files left
+
+
+def test_case_only_name_conflict_rejected(client, sample_pdf):
+    _upload(client, sample_pdf, name="Report.pdf")
+    assert _upload(client, sample_pdf, name="report.pdf").status_code == 409
+    assert _upload(client, sample_pdf, name="Report.pdf").status_code == 201

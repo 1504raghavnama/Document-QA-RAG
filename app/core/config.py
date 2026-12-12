@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables / `.env`."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -9,16 +10,31 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     # --- Application ---
     app_name: str = Field(default="Document Q&A Assistant", validation_alias="APP_NAME")
-    app_version: str = Field(default="0.1.0", validation_alias="APP_VERSION")
+    app_version: str = Field(default="0.2.0", validation_alias="APP_VERSION")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
 
     # --- LLM (Gemini) ---
     gemini_api_key: str = Field(default="", validation_alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.7-flash", validation_alias="GEMINI_MODEL")
 
+    # --- Embeddings (Gemini) ---
+    embedding_model: str = Field(default="gemini-embedding-001", validation_alias="EMBEDDING_MODEL")
+    embedding_dimensions: int = Field(default=768, validation_alias="EMBEDDING_DIMENSIONS")
+    embedding_batch_size: int = Field(default=100, validation_alias="EMBEDDING_BATCH_SIZE")
+
     # --- Chunking (sizes are in characters) ---
     chunk_size: int = Field(default=500, validation_alias="CHUNK_SIZE")
     chunk_overlap: int = Field(default=50, validation_alias="CHUNK_OVERLAP")
+
+    # --- Storage ---
+    data_dir: Path = Field(default=Path("data"), validation_alias="DATA_DIR")
+    collection_name: str = Field(default="documents", validation_alias="COLLECTION_NAME")
+    max_upload_mb: int = Field(default=20, validation_alias="MAX_UPLOAD_MB")
+
+    # --- Retrieval ---
+    top_k: int = Field(default=5, validation_alias="TOP_K")
+    # Chunks below this cosine similarity are treated as irrelevant
+    min_similarity: float = Field(default=0.6, validation_alias="MIN_SIMILARITY")
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -26,6 +42,14 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @property
+    def upload_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def chroma_dir(self) -> Path:
+        return self.data_dir / "chroma"
 
 
 @lru_cache

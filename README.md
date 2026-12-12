@@ -1,16 +1,16 @@
 # Document Q&A Assistant — RAG
 
 A production-oriented **Document Question Answering Assistant** built on **Retrieval-Augmented Generation (RAG)**.
-The goal is an end-to-end system that answers questions from user-provided documents while keeping hallucinations low through retrieval, relevance checks, source citations and fallback mechanisms.
+Upload documents, ask questions, and get answers grounded in your files, with **page-level citations** and an honest **"I don't know"** when the documents don't contain the answer.
 
-> **Status:** 🚧 Early development — ingestion, chunking, LLM integration and the base API are done. Embeddings, vector search and grounded answering are next (see [Roadmap](#roadmap)).
+> **Status:** 🚧 Active development. The core RAG pipeline (ingest → embed → retrieve → grounded answer) is working. See [Roadmap](#roadmap).
 
 ---
 
 ## Table of Contents
 
 - [Features](#features)
-- [Architecture](#architecture)
+- [How It Works](#how-it-works)
 - [Project Structure](#project-structure)
 - [Tech Stack](#tech-stack)
 - [Getting Started](#getting-started)
@@ -18,6 +18,7 @@ The goal is an end-to-end system that answers questions from user-provided docum
 - [Running the API](#running-the-api)
 - [API Reference](#api-reference)
 - [Core Components](#core-components)
+- [Hallucination Safeguards](#hallucination-safeguards)
 - [Testing](#testing)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
@@ -28,50 +29,45 @@ The goal is an end-to-end system that answers questions from user-provided docum
 
 | Capability | Status |
 |---|---|
-| FastAPI app with health check | ✅ Done |
-| Centralised config via `.env` (pydantic-settings) | ✅ Done |
-| Gemini LLM integration (`/chat`) | ✅ Done |
-| PDF ingestion with page-level text extraction (PyMuPDF) | ✅ Done |
-| Word-aligned chunking with configurable size & overlap | ✅ Done |
-| Unit, API and integration test suites (pytest) | ✅ Done |
-| DOCX / TXT / Markdown ingestion | 🔜 Planned |
-| OCR fallback for scanned PDFs | 🔜 Planned |
-| Embedding generation & vector store | 🔜 Planned |
-| Hybrid retrieval (dense + keyword) and reranking | 🔜 Planned |
-| Grounded answers with source citations | 🔜 Planned |
-| Retrieval / generation fallbacks | 🔜 Planned |
-| RAG evaluation | 🔜 Planned |
-| Web interface | 🔜 Planned |
-| Docker deployment | 🔜 Planned |
+| PDF ingestion with page-level text extraction | ✅ |
+| Word-aligned chunking with configurable size & overlap | ✅ |
+| Gemini embeddings (`gemini-embedding-001`) | ✅ |
+| Persistent vector store (ChromaDB, cosine similarity) | ✅ |
+| Relevance-gated retrieval (top-k + similarity threshold) | ✅ |
+| Grounded answers with numbered page citations | ✅ |
+| Retrieval & generation fallbacks ("I don't know") | ✅ |
+| Upload / list / delete documents via REST API | ✅ |
+| Filter questions to a single document | ✅ |
+| Offline test suite (Gemini mocked) + opt-in live tests | ✅ |
+| DOCX / TXT / Markdown ingestion, OCR for scanned PDFs | 🔜 |
+| Hybrid retrieval (BM25 + dense) and reranking | 🔜 |
+| RAG evaluation, Web UI, Docker | 🔜 |
 
 ---
 
-## Architecture
-
-**Target pipeline** (solid = implemented, dashed = planned):
+## How It Works
 
 ```mermaid
 flowchart LR
-    A[PDF upload] --> B[DocumentService<br/>page text extraction]
-    B --> C[ChunkingService<br/>overlapping chunks]
-    C -.-> D[Embeddings]
-    D -.-> E[(Vector store)]
-    Q[User question] -.-> F[Retriever<br/>hybrid + rerank]
-    E -.-> F
-    F -.-> G[Prompt builder<br/>context + citations]
-    G -.-> H[LLMService<br/>Gemini]
-    Q --> H
-    H --> I[Answer]
+    subgraph Ingestion
+        A[POST /documents] --> B[DocumentService<br/>PDF → pages]
+        B --> C[ChunkingService<br/>pages → chunks]
+        C --> D[EmbeddingService<br/>Gemini embeddings]
+        D --> E[(ChromaDB)]
+    end
+    subgraph Question answering
+        Q[POST /ask] --> R[Retriever<br/>embed query + search<br/>+ similarity gate]
+        E --> R
+        R -->|no relevant chunks| F[Fallback answer]
+        R -->|chunks| P[Prompt builder<br/>numbered context]
+        P --> L[LLMService<br/>Gemini]
+        L --> S[Answer + cited sources]
+    end
 ```
 
-**Request flow today:** `POST /chat` → `chat` route → `LLMService` (injected via FastAPI dependency) → Gemini → JSON response.
-
-Design principles:
-
-- **Layered:** `api` (HTTP) → `services` (business logic) → `models` (data contracts). Routes stay thin.
-- **Config in one place:** every tunable value comes from `app/core/config.py`, backed by environment variables.
-- **Testable:** external clients are injectable, so tests never hit the network unless explicitly asked to.
-- **Citation-ready:** chunks never cross page boundaries and carry `document_name` + `page_number`.
+1. **Ingest:** the uploaded PDF is split into pages, each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
+2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`), the top-k most similar chunks are fetched, and anything below `MIN_SIMILARITY` is dropped.
+3. **Answer:** the surviving chunks are numbered `[1]…[n]` and passed to Gemini with strict instructions to answer only from them and cite each fact. The response lists every source, flagging which ones the answer actually cited.
 
 ---
 
@@ -80,35 +76,47 @@ Design principles:
 ```
 Document-QA-RAG/
 ├── app/
-│   ├── main.py                    # FastAPI app factory + entry point
+│   ├── main.py                    # App factory, error handlers
 │   ├── api/
-│   │   ├── router.py              # Aggregates all route modules
-│   │   ├── dependencies.py        # DI providers (e.g. get_llm_service)
+│   │   ├── router.py              # Aggregates route modules
+│   │   ├── dependencies.py        # DI providers (services, pipelines)
 │   │   └── routes/
 │   │       ├── health.py          # GET  /health
-│   │       └── chat.py            # POST /chat
+│   │       ├── documents.py       # POST/GET/DELETE /documents
+│   │       ├── ask.py             # POST /ask   (RAG)
+│   │       └── chat.py            # POST /chat  (raw LLM)
 │   ├── core/
-│   │   └── config.py              # Settings loaded from env / .env
+│   │   ├── config.py              # Settings from env / .env
+│   │   └── exceptions.py          # Domain errors → HTTP codes
 │   ├── models/
 │   │   ├── document.py            # DocumentPage, DocumentChunk
+│   │   ├── rag.py                 # Ask/Ingest/Source schemas
 │   │   └── chat.py                # ChatRequest, ChatResponse
 │   ├── services/
 │   │   ├── document_service.py    # PDF → pages
 │   │   ├── chunking_service.py    # pages → chunks
-│   │   └── llm_service.py         # Gemini wrapper
-│   └── rag/                       # (planned) embeddings, retrieval, generation
+│   │   ├── embedding_service.py   # Gemini embeddings
+│   │   └── llm_service.py         # Gemini text generation
+│   └── rag/
+│       ├── vector_store.py        # ChromaDB wrapper
+│       ├── ingestion.py           # Ingestion pipeline
+│       ├── retriever.py           # Search + relevance gate
+│       ├── prompts.py             # Grounded prompt + fallback text
+│       └── qa.py                  # QA pipeline + citations
 ├── scripts/
-│   └── check_gemini.py            # Manual API-key smoke test
+│   ├── check_gemini.py            # API-key smoke test
+│   └── demo_rag.py                # Live end-to-end demo
 ├── tests/
-│   ├── conftest.py                # Shared fixtures
+│   ├── conftest.py                # Fixtures + offline Gemini fakes
 │   ├── fixtures/                  # sample.pdf, empty.pdf
-│   ├── unit/                      # Service-level tests (offline)
-│   ├── api/                       # Endpoint tests with stubbed LLM
+│   ├── unit/                      # Services and RAG components
+│   ├── api/                       # Endpoint tests
 │   └── integration/               # Live Gemini tests (opt-in)
-├── .env.example                   # Template for environment variables
-├── pyproject.toml                 # Project metadata + pytest config
-├── requirements.txt               # Runtime dependencies
-├── requirements-dev.txt           # Runtime + test dependencies
+├── data/                          # Runtime: uploads + ChromaDB (git-ignored)
+├── .env.example
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
 └── README.md
 ```
 
@@ -119,11 +127,12 @@ Document-QA-RAG/
 | Layer | Tool |
 |---|---|
 | Language | Python 3.10+ |
-| API framework | FastAPI, Uvicorn |
+| API | FastAPI, Uvicorn, python-multipart |
 | Validation & settings | Pydantic v2, pydantic-settings |
 | PDF parsing | PyMuPDF |
-| LLM | Google Gemini (`google-genai` SDK) |
-| Testing | pytest, FastAPI `TestClient` (httpx) |
+| Embeddings & LLM | Google Gemini (`google-genai` SDK) |
+| Vector store | ChromaDB (persistent, cosine) |
+| Testing | pytest, FastAPI `TestClient` |
 
 ---
 
@@ -137,48 +146,56 @@ Document-QA-RAG/
 ### Installation
 
 ```bash
-# 1. Clone
 git clone https://github.com/1504raghavnama/Document-QA-RAG.git
 cd Document-QA-RAG
 
-# 2. Create and activate a virtual environment
 python -m venv .venv
 # Windows
 .venv\Scripts\activate
 # macOS / Linux
 source .venv/bin/activate
 
-# 3. Install dependencies (dev includes pytest)
 pip install -r requirements-dev.txt
 
-# 4. Create your env file and add your key
 cp .env.example .env        # Windows: copy .env.example .env
+# then set GEMINI_API_KEY in .env
 ```
 
-### Verify the Gemini key
+### Verify your setup
 
 ```bash
 python -m scripts.check_gemini
-# → Gemini connection successful.
+python -m scripts.demo_rag tests/fixtures/sample.pdf "How long do customers have to request a refund?"
 ```
+
+The demo indexes the PDF into `data/demo` (separate from your real index), asks the question with real Gemini calls, and prints the answer with its sources (`*` = cited).
 
 ---
 
 ## Configuration
 
-All settings live in `app/core/config.py` and are read from environment variables or `.env`.
+Settings live in `app/core/config.py` and are read from environment variables or `.env`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `APP_NAME` | `Document Q&A Assistant` | Title shown in API docs |
-| `APP_VERSION` | `0.1.0` | API version |
-| `ENVIRONMENT` | `development` | Runtime environment label |
-| `GEMINI_API_KEY` | *(empty)* | **Required** for `/chat` |
-| `GEMINI_MODEL` | `gemini-3.7-flash` | Gemini model name |
+| `APP_NAME` | `Document Q&A Assistant` | Title in API docs |
+| `APP_VERSION` | `0.2.0` | API version |
+| `ENVIRONMENT` | `development` | Environment label |
+| `GEMINI_API_KEY` | *(empty)* | **Required** for `/ask`, `/chat`, uploads |
+| `GEMINI_MODEL` | `gemini-3.7-flash` | Text generation model |
+| `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
+| `EMBEDDING_DIMENSIONS` | `768` | Vector size (changing it needs a fresh index) |
+| `EMBEDDING_BATCH_SIZE` | `100` | Texts per embedding request |
 | `CHUNK_SIZE` | `500` | Max characters per chunk |
-| `CHUNK_OVERLAP` | `50` | Max characters carried over between chunks (must be `< CHUNK_SIZE`) |
+| `CHUNK_OVERLAP` | `50` | Characters carried between chunks (`< CHUNK_SIZE`) |
+| `DATA_DIR` | `data` | Holds `uploads/` and `chroma/` |
+| `COLLECTION_NAME` | `documents` | ChromaDB collection |
+| `MAX_UPLOAD_MB` | `20` | Upload size limit |
+| `TOP_K` | `5` | Chunks retrieved per question |
+| `MIN_SIMILARITY` | `0.6` | Cosine similarity cut-off (0–1). Raise for stricter answers, lower if relevant chunks are being dropped |
 
-> `.env` is git-ignored. Never commit real keys.
+> `.env` and `data/` are git-ignored. Never commit real keys.
+> If you change `EMBEDDING_MODEL` or `EMBEDDING_DIMENSIONS`, delete `data/chroma` and re-upload your documents.
 
 ---
 
@@ -188,11 +205,10 @@ All settings live in `app/core/config.py` and are read from environment variable
 uvicorn app.main:app --reload
 ```
 
-- API: <http://127.0.0.1:8000>
-- Swagger UI: <http://127.0.0.1:8000/docs>
+- Swagger UI: <http://127.0.0.1:8000/docs> (upload files and ask questions from the browser)
 - ReDoc: <http://127.0.0.1:8000/redoc>
 
-The server starts even without an API key; the Gemini client is created lazily on the first `/chat` call.
+The server starts without an API key; Gemini clients are created on first use.
 
 ---
 
@@ -200,109 +216,143 @@ The server starts even without an API key; the Gemini client is created lazily o
 
 ### `GET /health`
 
-Liveness check.
-
-```bash
-curl http://127.0.0.1:8000/health
-```
-
 ```json
 { "status": "healthy" }
 ```
 
-### `POST /chat`
+### `POST /documents` — upload and index a file
 
-Sends a prompt straight to the LLM (no retrieval yet).
-
-**Request body**
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| `prompt` | string | yes | Min length 1 |
+Multipart form with a `file` field. Supported: `.pdf`.
 
 ```bash
-curl -X POST http://127.0.0.1:8000/chat \
-  -H "Content-Type: application/json" \
-  -d '{"prompt": "What is retrieval-augmented generation?"}'
+curl -F "file=@tests/fixtures/sample.pdf" http://127.0.0.1:8000/documents
 ```
 
 ```json
-{ "response": "Retrieval-augmented generation (RAG) is ..." }
+{ "document_name": "sample.pdf", "pages": 2, "chunks": 2 }
 ```
 
-| Status | Meaning |
+Uploading a file with an existing name replaces the old version (names are matched case-insensitively, since Windows file names are).
+
+### `GET /documents` — list indexed documents
+
+```json
+[ { "document_name": "sample.pdf", "chunks": 2 } ]
+```
+
+### `DELETE /documents/{document_name}`
+
+Removes the document's chunks and stored file. Returns `204`.
+
+### `POST /ask` — question answering with citations
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `question` | string | yes | 1–2000 chars |
+| `top_k` | int | no | 1–20, overrides `TOP_K` |
+| `document_name` | string | no | Search only this document |
+
+```bash
+curl -X POST http://127.0.0.1:8000/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "How long do customers have to request a refund?"}'
+```
+
+On Windows (PowerShell), or just use Swagger UI at `/docs`:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask `
+  -ContentType "application/json" `
+  -Body '{"question": "How long do customers have to request a refund?"}'
+```
+
+```json
+{
+  "answer": "Customers can request a refund within 30 days of purchase [1].",
+  "grounded": true,
+  "sources": [
+    {
+      "index": 1,
+      "document_name": "sample.pdf",
+      "page_number": 2,
+      "chunk_id": "sample.pdf-2-1",
+      "score": 0.81,
+      "snippet": "Refund Policy Customers can request a refund within 30 days of purchase.",
+      "cited": true
+    }
+  ]
+}
+```
+
+When nothing relevant is found:
+
+```json
+{ "answer": "I don't know based on the provided documents.", "grounded": false, "sources": [] }
+```
+
+### `POST /chat` — raw LLM (no retrieval)
+
+```json
+{ "prompt": "Explain RAG in one line." }
+```
+
+### Error responses
+
+| Status | When |
 |---|---|
-| `200` | Success |
-| `422` | Validation error (e.g. empty `prompt`) |
+| `400` | Missing file name |
+| `404` | Deleting an unknown document |
+| `409` | A document with the same name in different letter case exists |
+| `413` | File larger than `MAX_UPLOAD_MB` |
+| `415` | Unsupported file type |
+| `422` | Invalid request body, or a file with no extractable text |
+| `502` | Gemini call failed or `GEMINI_API_KEY` is missing (bad key, quota, network) |
 
 ---
 
 ## Core Components
 
-### `DocumentService` — PDF ingestion
+| Component | File | Responsibility |
+|---|---|---|
+| `DocumentService` | `services/document_service.py` | PDF → `DocumentPage` list (1-based pages) |
+| `ChunkingService` | `services/chunking_service.py` | Word-aligned overlapping chunks, never across pages. IDs: `<doc>-<page>-<n>` |
+| `EmbeddingService` | `services/embedding_service.py` | Batched Gemini embeddings, separate task types for documents and queries |
+| `LLMService` | `services/llm_service.py` | Gemini text generation |
+| `VectorStore` | `rag/vector_store.py` | ChromaDB upsert / search / filter / delete / list |
+| `IngestionPipeline` | `rag/ingestion.py` | Extract → chunk → embed → replace in store |
+| `Retriever` | `rag/retriever.py` | Query embedding, top-k search, similarity gate |
+| `QAPipeline` | `rag/qa.py` | Prompt, generate, detect fallback, map `[n]` citations to sources |
 
-```python
-from app.services.document_service import DocumentService
+Every service takes its Gemini client as an optional argument, and every API dependency can be overridden, so the whole pipeline runs offline in tests.
 
-pages = DocumentService().extract_text("tests/fixtures/sample.pdf")
-# → [DocumentPage(document_name="sample.pdf", page_number=1, text="..."), ...]
-```
+---
 
-- Returns one `DocumentPage` per page that has text; page numbers are **1-based**.
-- Raises `ValueError` if the file is missing, not a valid PDF, or has no extractable text (e.g. scanned PDFs — OCR fallback is planned).
+## Hallucination Safeguards
 
-### `ChunkingService` — splitting text
-
-```python
-from app.services.chunking_service import ChunkingService
-
-chunks = ChunkingService(chunk_size=500, chunk_overlap=50).chunk_pages(pages)
-# chunk_id format: "<document_name>-<page_number>-<chunk_number>"  e.g. "sample.pdf-2-3"
-```
-
-How it works:
-
-1. Page text is split into words; words are added until the next one would push the chunk past `chunk_size` characters.
-2. The chunk is closed, and its trailing words (up to `chunk_overlap` characters) seed the next chunk, so context isn't lost at boundaries.
-3. Chunks **never span pages**, so every chunk maps to an exact page for citations.
-4. Chunk numbers restart at 1 for each page.
-
-Invalid settings (`chunk_size <= 0`, negative overlap, or overlap `>=` size) raise `ValueError`.
-
-### `LLMService` — Gemini wrapper
-
-```python
-from app.services.llm_service import LLMService
-
-LLMService().generate("Summarise RAG in one line.")
-```
-
-Model and key come from settings; a custom `client` can be injected for testing.
+1. **Relevance gate:** chunks below `MIN_SIMILARITY` never reach the model.
+2. **Retrieval fallback:** if no chunk passes, the API returns the fallback answer **without calling the LLM**.
+3. **Grounded prompt:** the model is told to use only the numbered passages, cite them, and reply with an exact fallback sentence otherwise.
+4. **Generation fallback:** an empty reply or the fallback sentence is returned as `grounded: false` with no sources.
+5. **Citation tracking:** each source has `cited: true/false`, so clients can show only what the answer relied on.
+6. **Safe re-indexing:** a new upload is saved to a temp file and its embeddings are computed before the old chunks or file are replaced, so a failed upload never wipes existing data.
 
 ---
 
 ## Testing
 
 ```bash
-# Unit + API tests (offline, default)
-pytest
-
-# Verbose
-pytest -v
-
-# Only one suite
-pytest tests/unit
-pytest tests/api
-
-# Live Gemini tests (needs GEMINI_API_KEY in .env)
-pytest -m integration
+pytest                    # offline unit + API tests (default)
+pytest -v tests/unit      # one suite
+pytest -m integration     # live Gemini tests (needs GEMINI_API_KEY)
 ```
 
-| Suite | What it covers | Network |
+| Suite | Covers | Network |
 |---|---|---|
-| `tests/unit` | Document extraction, chunking rules & IDs, LLM wrapper (mocked) | No |
-| `tests/api` | `/health`, `/chat`, request validation (LLM stubbed) | No |
-| `tests/integration` | Real Gemini call | Yes (opt-in) |
+| `tests/unit` | Extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
+| `tests/api` | Full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
+| `tests/integration` | Real Gemini generation and embedding calls | Yes |
+
+Offline tests use a deterministic bag-of-words `FakeEmbedder` and a `FakeLLM` (see `tests/conftest.py`), so retrieval behaves realistically without API calls.
 
 ---
 
@@ -310,27 +360,26 @@ pytest -m integration
 
 - [x] Project setup, config, health endpoint
 - [x] Gemini LLM integration
-- [x] PDF ingestion
-- [x] Chunking with overlap
-- [ ] `POST /documents` upload endpoint
+- [x] PDF ingestion and chunking
+- [x] Embeddings + ChromaDB vector store
+- [x] Upload / list / delete endpoints
+- [x] Relevance-gated retrieval
+- [x] Grounded answers with page citations and fallbacks
 - [ ] DOCX, TXT, Markdown loaders
 - [ ] OCR fallback for scanned PDFs
-- [ ] Embeddings + vector store (e.g. ChromaDB)
 - [ ] Hybrid retrieval (BM25 + dense) and reranking
-- [ ] Grounded answer generation with page-level citations
-- [ ] Relevance checks and "I don't know" fallback
 - [ ] RAG evaluation (faithfulness, answer relevance, context precision)
 - [ ] Web UI
-- [ ] Dockerfile and deployment
+- [ ] Docker
 
 ---
 
 ## Contributing
 
-1. Create a branch: `git checkout -b feat/<feature-name>`
-2. Follow the layering: routes in `app/api/routes`, logic in `app/services`, schemas in `app/models`.
-3. Add tests under the matching `tests/` folder and run `pytest`.
-4. Use conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`).
+1. Branch: `git checkout -b feat/<feature-name>`
+2. Keep the layering: routes in `app/api/routes`, business logic in `app/services` / `app/rag`, schemas in `app/models`.
+3. Add tests in the matching `tests/` folder and run `pytest`.
+4. Conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
 5. Open a pull request.
 
 ---

@@ -1,1 +1,1 @@
-"""RAG pipeline (planned): embeddings, vector store, retrieval, reranking, grounded generation."""
+"""RAG pipeline: vector store, ingestion, retrieval, prompting and grounded QA."""
