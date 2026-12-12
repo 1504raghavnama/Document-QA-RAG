@@ -26,6 +26,19 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=500, validation_alias="CHUNK_SIZE")
     chunk_overlap: int = Field(default=50, validation_alias="CHUNK_OVERLAP")
 
+    # --- Loaders ---
+    # DOCX/TXT/MD have no pages: text is grouped into sections of about this many characters
+    text_page_chars: int = Field(default=3000, validation_alias="TEXT_PAGE_CHARS")
+
+    # --- OCR (scanned PDFs, needs the Tesseract program installed) ---
+    ocr_enabled: bool = Field(default=True, validation_alias="OCR_ENABLED")
+    ocr_language: str = Field(default="eng", validation_alias="OCR_LANGUAGE")
+    ocr_dpi: int = Field(default=300, validation_alias="OCR_DPI")
+    # Pages with fewer text-layer characters than this are OCR'd
+    ocr_min_chars: int = Field(default=10, validation_alias="OCR_MIN_CHARS")
+    # Full path to tesseract(.exe) if it is not on PATH
+    tesseract_cmd: str = Field(default="", validation_alias="TESSERACT_CMD")
+
     # --- Storage ---
     data_dir: Path = Field(default=Path("data"), validation_alias="DATA_DIR")
     collection_name: str = Field(default="documents", validation_alias="COLLECTION_NAME")

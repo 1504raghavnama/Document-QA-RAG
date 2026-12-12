@@ -38,4 +38,9 @@ class IngestionPipeline:
         self.vector_store.delete_document(name)
         self.vector_store.add_chunks(chunks, embeddings)
 
-        return IngestResponse(document_name=name, pages=len(pages), chunks=len(chunks))
+        return IngestResponse(
+            document_name=name,
+            pages=len(pages),
+            chunks=len(chunks),
+            ocr_pages=sum(page.ocr for page in pages),
+        )
