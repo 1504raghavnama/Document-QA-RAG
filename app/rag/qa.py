@@ -26,7 +26,10 @@ class QAPipeline:
 
     def ask(self, question: str, top_k: int | None = None, document_name: str | None = None) -> AskResponse:
         chunks = self.retriever.retrieve(question, top_k=top_k, document_name=document_name)
+        return self.answer_from_chunks(question, chunks)
 
+    def answer_from_chunks(self, question: str, chunks: list[RetrievedChunk]) -> AskResponse:
+        """Generate the grounded answer for already-retrieved chunks (used by evaluation)."""
         # Retrieval fallback: nothing relevant -> don't call the LLM at all
         if not chunks:
             return AskResponse(answer=FALLBACK_ANSWER, grounded=False, sources=[])

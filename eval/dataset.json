@@ -1,0 +1,22 @@
+{
+  "name": "northwind-sample",
+  "description": "Small built-in evaluation set over eval/corpus (handbook, product FAQ, error codes). Includes unanswerable questions to test the 'I don't know' fallback.",
+  "questions": [
+    {"id": "q01", "question": "How many days of paid annual leave do full-time employees get?", "must_include": ["24"], "relevant": [{"document_name": "employee_handbook.md"}]},
+    {"id": "q02", "question": "How many unused leave days can be carried forward?", "must_include": ["8"], "relevant": [{"document_name": "employee_handbook.md"}]},
+    {"id": "q03", "question": "When is a medical certificate needed for sick leave?", "must_include": ["3"], "relevant": [{"document_name": "employee_handbook.md"}]},
+    {"id": "q04", "question": "How many days a week can employees work remotely?", "must_include": ["3"], "relevant": [{"document_name": "employee_handbook.md"}]},
+    {"id": "q05", "question": "What are the core working hours?", "must_include": ["10", "16"], "relevant": [{"document_name": "employee_handbook.md"}]},
+    {"id": "q06", "question": "How much does the Pro plan cost per month?", "must_include": ["499"], "relevant": [{"document_name": "product_faq.txt"}]},
+    {"id": "q07", "question": "Within how many days can a customer get a refund?", "must_include": ["14"], "relevant": [{"document_name": "product_faq.txt"}]},
+    {"id": "q08", "question": "How long are deleted files kept on the Team plan?", "must_include": ["90"], "relevant": [{"document_name": "product_faq.txt"}]},
+    {"id": "q09", "question": "What encryption is used for files at rest?", "must_include": ["AES-256"], "relevant": [{"document_name": "product_faq.txt"}]},
+    {"id": "q10", "question": "What is the maximum upload size on the Basic plan?", "must_include": ["5 GB"], "relevant": [{"document_name": "product_faq.txt"}]},
+    {"id": "q11", "question": "What does error NW-4012 mean?", "must_include": ["timed out"], "relevant": [{"document_name": "error_codes.md"}]},
+    {"id": "q12", "question": "How do I fix NW-1001?", "must_include": ["sign in"], "relevant": [{"document_name": "error_codes.md"}]},
+    {"id": "q13", "question": "Which error code means the storage quota is exceeded?", "must_include": ["NW-2040"], "relevant": [{"document_name": "error_codes.md"}]},
+    {"id": "q14", "question": "Who is the CEO of Northwind Labs?", "answerable": false},
+    {"id": "q15", "question": "Does Northwind offer a student discount?", "answerable": false},
+    {"id": "q16", "question": "What is the company's parental leave policy?", "answerable": false}
+  ]
+}

@@ -19,6 +19,7 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 - [API Reference](#api-reference)
 - [Core Components](#core-components)
 - [Hallucination Safeguards](#hallucination-safeguards)
+- [Evaluation](#evaluation)
 - [Testing](#testing)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
@@ -38,12 +39,13 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 | Relevance-gated retrieval (top-k + similarity threshold) | ✅ |
 | Hybrid retrieval: vector + BM25 keyword search, fused with RRF | ✅ |
 | Optional Gemini reranking of candidates | ✅ |
+| RAG evaluation: retrieval + answer metrics, LLM judge, mode comparison | ✅ |
 | Grounded answers with numbered page citations | ✅ |
 | Retrieval & generation fallbacks ("I don't know") | ✅ |
 | Upload / list / delete documents via REST API | ✅ |
 | Filter questions to a single document | ✅ |
 | Offline test suite (Gemini mocked) + opt-in live tests | ✅ |
-| RAG evaluation, Web UI, Docker | 🔜 |
+| Web UI, Docker | 🔜 |
 
 ---
 
@@ -114,9 +116,18 @@ Document-QA-RAG/
 │       ├── reranker.py            # Optional Gemini reranker
 │       ├── prompts.py             # Grounded prompt + fallback text
 │       └── qa.py                  # QA pipeline + citations
+│   └── eval/
+│       ├── dataset.py             # Eval question-set format
+│       ├── metrics.py             # Hit rate, MRR, recall, fact recall
+│       ├── judge.py               # LLM-as-judge (faithfulness, relevance)
+│       └── runner.py              # Runs a dataset, builds the report
+├── eval/
+│   ├── corpus/                    # Sample documents for evaluation
+│   └── dataset.json               # 16 questions incl. unanswerable ones
 ├── scripts/
 │   ├── check_gemini.py            # API-key smoke test
-│   └── demo_rag.py                # Live end-to-end demo
+│   ├── demo_rag.py                # Live end-to-end demo
+│   └── run_eval.py                # Evaluation CLI
 ├── tests/
 │   ├── conftest.py                # Fixtures + offline Gemini fakes
 │   ├── fixtures/                  # sample.pdf, empty.pdf
@@ -372,6 +383,49 @@ Every service takes its Gemini client as an optional argument, and every API dep
 
 ---
 
+## Evaluation
+
+Measure how well retrieval and answering work, and compare settings, with real Gemini calls:
+
+```bash
+python -m scripts.run_eval                                  # built-in set, hybrid mode
+python -m scripts.run_eval --modes dense hybrid             # compare retrieval modes
+python -m scripts.run_eval --modes hybrid --rerank --judge  # + reranking and LLM judge
+python -m scripts.run_eval --dataset my_set.json --corpus my_docs/
+```
+
+The corpus is indexed once into `data/eval` (your real index is untouched) and shared by all modes. A comparison table is printed and the full per-question report is saved to `eval/results/`.
+
+| Metric | Measures | Over |
+|---|---|---|
+| Hit rate | A relevant chunk was retrieved at all | Answerable questions |
+| MRR | How high the first relevant chunk ranks (1 = top) | Answerable |
+| Source recall | Share of expected sources retrieved | Answerable |
+| Answer rate | Got a grounded answer instead of "I don't know" | Answerable |
+| Fact recall | Share of `must_include` facts present in the answer | Answerable |
+| Citation accuracy | The answer cited at least one relevant source | Grounded answers |
+| Refusal accuracy | Correctly said "I don't know" | Unanswerable questions |
+| Faithfulness / Relevance | LLM judge scores, 1–5 (`--judge`) | Grounded answers |
+
+**Dataset format** (`eval/dataset.json`):
+
+```json
+{
+  "name": "my-set",
+  "questions": [
+    {"id": "q1", "question": "How many days of paid leave?", "must_include": ["24"],
+     "relevant": [{"document_name": "handbook.md", "page_number": 1}]},
+    {"id": "q2", "question": "Who is the CEO?", "answerable": false}
+  ]
+}
+```
+
+`page_number` is optional (any page of the document counts). Unanswerable questions check the "I don't know" fallback.
+
+> Cost: each question uses 1 embedding call + 1 answer call, plus 1 per question for `--rerank` and 1 for `--judge`, multiplied by the number of modes.
+
+---
+
 ## Testing
 
 ```bash
@@ -382,7 +436,7 @@ pytest -m integration     # live Gemini tests (needs GEMINI_API_KEY)
 
 | Suite | Covers | Network |
 |---|---|---|
-| `tests/unit` | BM25, RRF, hybrid retrieval, reranker, PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
+| `tests/unit` | Eval metrics/judge/runner, BM25, RRF, hybrid retrieval, reranker, PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
 | `tests/api` | Full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
 | `tests/integration` | Real Gemini generation and embedding calls | Yes |
 
@@ -402,7 +456,7 @@ OCR tests are skipped automatically if Tesseract isn't installed. Offline tests 
 - [x] DOCX, TXT, Markdown loaders
 - [x] OCR fallback for scanned PDFs
 - [x] Hybrid retrieval (BM25 + dense) and reranking
-- [ ] RAG evaluation (faithfulness, answer relevance, context precision)
+- [x] RAG evaluation (retrieval metrics, fact recall, refusal accuracy, LLM judge)
 - [ ] Web UI
 - [ ] Docker
 
