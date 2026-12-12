@@ -36,7 +36,8 @@ class SessionMiddleware(BaseHTTPMiddleware):
                 max_age=COOKIE_MAX_AGE,
                 httponly=True,  # not readable by page scripts
                 samesite="lax",
-                secure=request.url.scheme == "https",
+                # Vercel terminates HTTPS at its proxy and forwards plain HTTP to the app
+                secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
             )
         return response
 

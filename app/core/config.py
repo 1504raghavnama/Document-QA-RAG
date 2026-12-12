@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -68,13 +68,18 @@ class Settings(BaseSettings):
     qdrant_api_key: str = Field(default="", validation_alias="QDRANT_API_KEY")
 
     # --- Public demo mode ---
-    # Each browser gets a private library (+ shared sample documents). On by default on Vercel.
-    multi_user: bool = Field(default_factory=lambda: ON_VERCEL, validation_alias="MULTI_USER")
+    # Each browser gets a private library (+ shared sample documents).
+    # Default: on when deployed (Vercel) or using Qdrant Cloud, so a shared cloud index is never
+    # exposed as one open library. Set MULTI_USER explicitly to override.
+    multi_user: bool = Field(default=False, validation_alias="MULTI_USER")
     upload_ttl_hours: float = Field(default=24, validation_alias="UPLOAD_TTL_HOURS")
     ask_limit_per_hour: int = Field(default=30, validation_alias="ASK_LIMIT_PER_HOUR")
     upload_limit_per_hour: int = Field(default=5, validation_alias="UPLOAD_LIMIT_PER_HOUR")
     # Protects the shared Gemini quota across all visitors (per server instance)
     daily_ask_limit: int = Field(default=300, validation_alias="DAILY_ASK_LIMIT")
+    daily_upload_limit: int = Field(default=50, validation_alias="DAILY_UPLOAD_LIMIT")
+    # Each passage costs an embedding call: refuse demo uploads that would need more (0 = no limit)
+    max_chunks_per_upload: int = Field(default=300, validation_alias="MAX_CHUNKS_PER_UPLOAD")
     # Vercel cron sends "Authorization: Bearer <CRON_SECRET>" to the maintenance endpoint
     cron_secret: str = Field(default="", validation_alias="CRON_SECRET")
 
@@ -97,6 +102,12 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _default_multi_user(self) -> "Settings":
+        if "multi_user" not in self.model_fields_set:
+            self.multi_user = ON_VERCEL or bool(self.qdrant_url)
+        return self
 
     @property
     def upload_dir(self) -> Path:

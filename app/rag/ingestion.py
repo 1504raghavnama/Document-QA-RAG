@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.core.exceptions import ExternalServiceError
+from app.core.exceptions import DocumentProcessingError, ExternalServiceError
 
 from app.models.rag import IngestResponse
 from app.rag.overview import add_document_context, build_outline_chunk, document_title
@@ -19,7 +19,9 @@ class IngestionPipeline:
         chunking_service: ChunkingService,
         embedder: Embedder,
         vector_store: VectorStore,
+        max_chunks: int = 0,
     ):
+        self.max_chunks = max_chunks  # 0 = no limit
         self.document_service = document_service
         self.chunking_service = chunking_service
         self.embedder = embedder
@@ -41,6 +43,13 @@ class IngestionPipeline:
         chunks = add_document_context(chunks, pages)
         # One outline chunk (title + page headings) answers "name of the unit" / "topics" questions
         chunks.append(build_outline_chunk(name, document_title(pages), pages))
+
+        # Refuse before spending any embedding calls on an oversized document
+        if self.max_chunks and len(chunks) > self.max_chunks:
+            raise DocumentProcessingError(
+                f"This document has {len(chunks)} passages; the online demo indexes up to "
+                f"{self.max_chunks}. Upload a shorter document."
+            )
 
         # Embed before touching the store, so a failed API call leaves old data intact
         embeddings = self.embedder.embed_documents([chunk.embedding_text() for chunk in chunks])

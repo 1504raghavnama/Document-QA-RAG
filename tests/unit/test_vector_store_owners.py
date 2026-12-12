@@ -51,3 +51,61 @@ def test_empty_store_reads_are_safe(vector_store):
     assert vector_store.count() == 0
     assert vector_store.delete_document("nope.pdf") == 0
     assert vector_store.get_outlines() == []
+
+
+def test_outlines_excluded_from_normal_search(vector_store, fake_embedder):
+    from app.models.document import DocumentChunk
+
+    text = make_chunk("refund policy details")
+    outline = DocumentChunk(chunk_id="doc.pdf-outline", document_name="doc.pdf", page_number=0,
+                            text="Document outline refund policy details", kind="outline")
+    vector_store.add_chunks([text, outline], fake_embedder.embed_documents([text.text, outline.text]))
+
+    query = fake_embedder.embed_query("refund policy details")
+    assert [h.kind for h in vector_store.search(query, top_k=5)] == ["text"]
+    assert len(vector_store.search(query, top_k=5, kind=None)) == 2
+    assert all(k != point_id("local", "doc.pdf-outline")
+               for k, _ in vector_store.keyword_index().search("outline refund", 5))
+
+
+def test_outline_cap_prefers_own_documents(vector_store, fake_embedder):
+    from app.models.document import DocumentChunk
+    from app.rag import vector_store as vs
+
+    def outline(name, owner):
+        chunk = DocumentChunk(chunk_id=f"{name}-outline", document_name=name, page_number=0,
+                              text=f"outline {name}", kind="outline")
+        vector_store.add_chunks([chunk], fake_embedder.embed_documents([chunk.text]), owner=owner)
+
+    for i in range(4):
+        outline(f"sample{i}.pdf", DEMO_OWNER)
+    outline("mine.pdf", "u-1")
+
+    chosen = vector_store.get_outlines(owners=["u-1", DEMO_OWNER])
+    assert len(chosen) == vs.MAX_OUTLINES
+    assert chosen[0].document_name == "mine.pdf"
+    assert len(vector_store.get_outlines(document_name="sample3.pdf", owners=[DEMO_OWNER])) == 1
+
+
+def test_embedding_size_mismatch_gives_clear_error(vector_store):
+    import pytest
+
+    from app.core.exceptions import ConfigurationError
+
+    vector_store.add_chunks([make_chunk("a", n=1)], [[0.1, 0.2, 0.3]])
+    with pytest.raises(ConfigurationError, match="3-dimensional"):
+        vector_store.add_chunks([make_chunk("b", n=2)], [[0.1, 0.2, 0.3, 0.4]])
+
+
+def test_keyword_index_refreshes_after_max_age(vector_store, fake_embedder, monkeypatch):
+    from app.rag import vector_store as vs
+
+    _add(vector_store, fake_embedder, [make_chunk("alpha", n=1)], owner="local")
+    vector_store.keyword_index()
+    # Another instance swaps the content without changing the count
+    other = vs.VectorStore(client=vector_store.client, collection_name=vector_store.collection)
+    other.delete_document("doc.pdf")
+    _add(other, fake_embedder, [make_chunk("zeta", n=1)], owner="local")
+
+    monkeypatch.setattr(vs, "BM25_MAX_AGE_SECONDS", 0)
+    assert vector_store.keyword_index().search("zeta", 5)

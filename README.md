@@ -245,11 +245,13 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `QDRANT_URL` | *(empty)* | Qdrant Cloud cluster URL. Empty = local files in `DATA_DIR/qdrant` |
 | `QDRANT_API_KEY` | *(empty)* | Qdrant Cloud API key |
 | `MAX_UPLOAD_MB` | `20` (`4` on Vercel) | Upload size limit (Vercel rejects bodies over 4.5 MB) |
-| `MULTI_USER` | `false` (`true` on Vercel) | [Public demo mode](#public-demo-mode) |
+| `MULTI_USER` | `false` (`true` on Vercel or when `QDRANT_URL` is set) | [Public demo mode](#public-demo-mode) |
 | `UPLOAD_TTL_HOURS` | `24` | Demo mode: visitor uploads are deleted after this |
 | `ASK_LIMIT_PER_HOUR` | `30` | Demo mode: questions per visitor per hour |
 | `UPLOAD_LIMIT_PER_HOUR` | `5` | Demo mode: uploads per visitor per hour |
 | `DAILY_ASK_LIMIT` | `300` | Demo mode: questions per day across all visitors (protects your Gemini quota) |
+| `DAILY_UPLOAD_LIMIT` | `50` | Demo mode: uploads per day across all visitors |
+| `MAX_CHUNKS_PER_UPLOAD` | `300` | Demo mode: larger documents are refused before any embedding calls are made |
 | `CRON_SECRET` | *(empty)* | Protects `/internal/maintenance`; Vercel's cron sends it automatically |
 | `TOP_K` | `5` | Chunks retrieved per question |
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (vector + BM25) or `dense` (vector only) |
@@ -263,12 +265,12 @@ Settings live in `app/core/config.py` and are read from environment variables or
 
 ### Public demo mode
 
-With `MULTI_USER=true` (automatic on Vercel):
+With `MULTI_USER=true` (automatic on Vercel, and whenever `QDRANT_URL` is set, so a shared cloud index is never served as one open library):
 
 - Each browser gets an anonymous session cookie. Uploads belong to that session: **visitors never see each other's documents**, and the same file name can be used by different visitors.
 - **Sample documents** indexed with `scripts/index_demo.py` are visible to everyone, marked "Sample", and can't be deleted from the site.
 - Uploads are not stored as files, only as indexed passages, and are deleted after `UPLOAD_TTL_HOURS` by the daily maintenance job.
-- Per-visitor and global rate limits protect the shared Gemini quota; `POST /chat` (raw LLM access) is switched off.
+- Rate limits per browser **and** per IP (clearing cookies doesn't reset them), plus daily caps for everyone, protect the shared Gemini quota. Requests blocked by a personal limit don't count towards the shared caps. Uploads over `MAX_CHUNKS_PER_UPLOAD` passages are refused before any paid embedding calls. `POST /chat` (raw LLM access) is switched off.
 
 Rate limits are kept in memory per server instance: enough to stop casual abuse. Also set a **budget cap on your Gemini billing** as the real backstop.
 
@@ -507,8 +509,9 @@ Create a key at [Google AI Studio](https://aistudio.google.com). For a public de
 | `QDRANT_URL` | your cluster URL |
 | `QDRANT_API_KEY` | your Qdrant key |
 | `CRON_SECRET` | any long random string (e.g. from a password generator) |
+| `MULTI_USER` | `true` (also on by default on Vercel; setting it makes sure) |
 
-3. Click **Deploy**. Demo mode, the 4 MB upload limit and `/tmp` storage switch on automatically (`VERCEL=1`).
+3. Click **Deploy**. The 4 MB upload limit and `/tmp` storage switch on automatically (`VERCEL=1`). If `QDRANT_URL` is missing, the app answers with a clear error instead of silently losing uploads.
 
 **4. Daily maintenance**
 `vercel.json` schedules `/internal/maintenance` once a day. It removes visitor uploads older than 24 h and keeps the free Qdrant cluster from being suspended for inactivity.
@@ -522,7 +525,9 @@ python -m scripts.index_demo --list               # check what's live
 python -m scripts.index_demo demo_docs --replace  # also remove samples no longer in the folder
 ```
 
-This uses your local Tesseract and has no time limit, so 100+ page scanned PDFs are fine. Edit `demo/questions.json` to change the example-question buttons.
+This uses your local Tesseract and has no time limit, so 100+ page scanned PDFs are fine.
+
+With `QDRANT_URL` in your local `.env`, running the app locally also connects to the live index, in demo mode (your browser gets its own private library, like any visitor). Remove those two lines from `.env` to go back to a purely local index. The local index (`data/qdrant`) can only be opened by one program at a time, so stop the app before running scripts against it. Edit `demo/questions.json` to change the example-question buttons.
 
 > **Before publishing**, remove phone numbers, addresses and other private details from sample documents: everyone with the link can read their contents.
 

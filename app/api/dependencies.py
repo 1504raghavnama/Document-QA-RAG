@@ -7,7 +7,8 @@ from functools import lru_cache
 
 from fastapi import Depends
 
-from app.core.config import settings
+from app.core.config import ON_VERCEL, settings
+from app.core.exceptions import ConfigurationError
 from app.rag.ingestion import IngestionPipeline
 from app.rag.qa import QAPipeline
 from app.rag.reranker import LLMReranker
@@ -32,6 +33,9 @@ def get_embedding_service() -> EmbeddingService:
 @lru_cache
 def get_vector_store() -> VectorStore:
     # Qdrant Cloud when configured (required on Vercel), else local files
+    if ON_VERCEL and not settings.qdrant_url:
+        # A per-instance /tmp index would silently lose uploads between requests
+        raise ConfigurationError("QDRANT_URL is not set. Add your Qdrant Cloud URL and key in Vercel's settings.")
     if settings.qdrant_url:
         return VectorStore(
             collection_name=settings.collection_name,
@@ -50,6 +54,8 @@ def get_ingestion_pipeline(
         chunking_service=ChunkingService(),
         embedder=embedder,
         vector_store=vector_store,
+        # Caps paid embedding work per public upload (a 4 MB text file can be ~9,000 passages)
+        max_chunks=settings.max_chunks_per_upload if settings.multi_user else 0,
     )
 
 

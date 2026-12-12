@@ -9,6 +9,7 @@ Every chunk records an `owner`: "local" for single-user mode, a visitor's sessio
 for private uploads, or "demo" for the shared sample documents.
 """
 
+import logging
 import threading
 import time
 import uuid
@@ -16,11 +17,19 @@ from pathlib import Path
 
 from qdrant_client import QdrantClient, models
 
+from app.core.exceptions import ConfigurationError
 from app.models.document import DocumentChunk
 from app.models.rag import DocumentInfo, RetrievedChunk
 from app.rag.keyword_index import BM25Index
 
+logger = logging.getLogger(__name__)
+
 DEMO_OWNER = "demo"
+# Rebuild the keyword index at least this often, so changes made by other server
+# instances (which this one can't see in its write counter) show up within a minute
+BM25_MAX_AGE_SECONDS = 60
+# Overview questions without a selected document use at most this many outlines
+MAX_OUTLINES = 3
 LOCAL_OWNER = "local"
 SCROLL_PAGE = 256
 # Payload fields we filter on; Qdrant Cloud needs an index for each
@@ -56,7 +65,16 @@ class VectorStore:
             self.client = QdrantClient(url=url, api_key=api_key or None, timeout=30)
         elif path is not None:
             Path(path).mkdir(parents=True, exist_ok=True)
-            self.client = QdrantClient(path=str(path))
+            try:
+                self.client = QdrantClient(path=str(path))
+            except RuntimeError as exc:
+                # Local Qdrant allows one program per folder (e.g. the running app holds it)
+                if "already accessed" in str(exc):
+                    raise RuntimeError(
+                        f"The local index in '{path}' is in use by another program "
+                        "(probably the running app). Stop it first, or set QDRANT_URL to use Qdrant Cloud."
+                    ) from exc
+                raise
         else:
             self.client = QdrantClient(location=":memory:")
         self.collection = collection_name
@@ -66,7 +84,9 @@ class VectorStore:
         self.version = 0
         self._bm25: BM25Index | None = None
         self._bm25_key: tuple[int, int] | None = None
+        self._bm25_built_at = 0.0
         self._lock = threading.Lock()
+        self._ready = False  # collection + indexes checked in this process
 
     # ---------- Collection setup ----------
 
@@ -75,15 +95,33 @@ class VectorStore:
 
     def _ensure_collection(self, dimensions: int) -> None:
         """Create the collection on first write (vector size comes from the embeddings)."""
-        if self._exists():
-            return
-        self.client.create_collection(
-            self.collection,
-            vectors_config=models.VectorParams(size=dimensions, distance=models.Distance.COSINE),
-        )
-        if self.is_cloud:
+        if not self._exists():
+            try:
+                self.client.create_collection(
+                    self.collection,
+                    vectors_config=models.VectorParams(size=dimensions, distance=models.Distance.COSINE),
+                )
+            except Exception:
+                # Another server instance may have created it at the same moment
+                if not self._exists():
+                    raise
+
+        # An index built with another embedding size can't take these vectors
+        size = self.client.get_collection(self.collection).config.params.vectors.size
+        if size != dimensions:
+            raise ConfigurationError(
+                f"The index '{self.collection}' stores {size}-dimensional vectors but the embedding model "
+                f"returns {dimensions}. Use a new COLLECTION_NAME or delete the old index, then re-upload."
+            )
+
+        # Payload indexes (needed for filters on Qdrant Cloud); safe to repeat
+        if self.is_cloud and not self._ready:
             for field, schema in INDEXED_FIELDS.items():
-                self.client.create_payload_index(self.collection, field_name=field, field_schema=schema)
+                try:
+                    self.client.create_payload_index(self.collection, field_name=field, field_schema=schema)
+                except Exception as exc:  # already exists, or a transient error: retried next process
+                    logger.debug("Payload index %s: %s", field, exc)
+        self._ready = True
 
     # ---------- Filters ----------
 
@@ -175,14 +213,17 @@ class VectorStore:
         top_k: int,
         document_name: str | None = None,
         owners: list[str] | None = None,
+        kind: str | None = "text",
     ) -> list[RetrievedChunk]:
+        """Nearest chunks. Outline chunks are excluded unless kind=None (they're added
+        separately for overview questions, and would otherwise crowd normal answers)."""
         if not self._exists():
             return []
         result = self.client.query_points(
             self.collection,
             query=query_embedding,
             limit=top_k,
-            query_filter=self._filter(owners=owners, document_name=document_name),
+            query_filter=self._filter(owners=owners, document_name=document_name, kind=kind),
             with_payload=True,
         )
         # Cosine collections return similarity directly (higher = closer)
@@ -196,21 +237,28 @@ class VectorStore:
         return [(_to_retrieved(p.id, p.payload, score=0.0), [float(v) for v in p.vector]) for p in points]
 
     def get_outlines(self, document_name: str | None = None, owners: list[str] | None = None) -> list[RetrievedChunk]:
-        """Outline chunks (one per document), optionally for a single document."""
-        return [
-            _to_retrieved(p.id, p.payload, score=1.0)
+        """Outline chunks (one per document), optionally for a single document.
+
+        Without a document, at most MAX_OUTLINES (the visitor's own uploads first),
+        so prompts don't grow with every sample in the demo.
+        """
+        outlines = [
+            (p.payload.get("owner") == DEMO_OWNER, _to_retrieved(p.id, p.payload, score=1.0))
             for p in self._scroll(self._filter(owners=owners, document_name=document_name, kind="outline"))
         ]
+        outlines.sort(key=lambda item: item[0])  # own documents before shared samples
+        chosen = [chunk for _, chunk in outlines]
+        return chosen if document_name else chosen[:MAX_OUTLINES]
 
     def all_chunk_texts(self) -> list[tuple[str, str, str, str]]:
-        """All chunks as (key, document_name, text, owner), for keyword indexing.
+        """All text chunks as (key, document_name, text, owner), for keyword indexing.
 
         The context label (title > heading) is included so keyword search can match it too.
         """
         return [
             (str(p.id), p.payload["document_name"], f"{p.payload.get('context') or ''}\n{p.payload['text']}".strip(),
              p.payload.get("owner", LOCAL_OWNER))
-            for p in self._scroll(None)
+            for p in self._scroll(self._filter(kind="text"))
         ]
 
     def keyword_index(self) -> BM25Index:
@@ -222,9 +270,11 @@ class VectorStore:
         with self._lock:
             # Read the key BEFORE building: a write during the build triggers a rebuild next time
             key = (self.version, self.count())
-            if self._bm25 is None or self._bm25_key != key:
+            stale = time.monotonic() - self._bm25_built_at > BM25_MAX_AGE_SECONDS
+            if self._bm25 is None or self._bm25_key != key or stale:
                 self._bm25 = BM25Index().build(self.all_chunk_texts())
                 self._bm25_key = key
+                self._bm25_built_at = time.monotonic()
             return self._bm25
 
     def list_documents(self, owners: list[str] | None = None) -> list[DocumentInfo]:

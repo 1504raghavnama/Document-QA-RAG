@@ -104,24 +104,46 @@ def test_uploads_are_not_kept_on_disk(demo, sample_pdf):
     assert leftovers == []
 
 
+def _ask(browser, ip="1.1.1.1"):
+    # Vercel passes the visitor's IP in x-real-ip
+    return browser.post("/ask", json={"question": "q"}, headers={"x-real-ip": ip})
+
+
 def test_ask_rate_limit(demo, monkeypatch):
     monkeypatch.setattr(settings, "ask_limit_per_hour", 2)
     visitor, other = demo.browser(), demo.browser()
 
     for _ in range(2):
-        assert visitor.post("/ask", json={"question": "q"}).status_code == 200
-    blocked = visitor.post("/ask", json={"question": "q"})
+        assert _ask(visitor).status_code == 200
+    blocked = _ask(visitor)
     assert blocked.status_code == 429
     assert "Try again in" in blocked.json()["detail"]
     assert int(blocked.headers["Retry-After"]) > 0
 
-    assert other.post("/ask", json={"question": "q"}).status_code == 200  # per visitor
+    assert _ask(other, ip="2.2.2.2").status_code == 200  # someone else is unaffected
+
+
+def test_clearing_cookies_does_not_reset_limits(demo, monkeypatch):
+    monkeypatch.setattr(settings, "ask_limit_per_hour", 2)
+    # A new cookie jar for every request, same IP
+    results = [_ask(demo.browser()).status_code for _ in range(4)]
+    assert results == [200, 200, 429, 429]
+
+
+def test_blocked_requests_do_not_use_up_shared_cap(demo, monkeypatch):
+    monkeypatch.setattr(settings, "ask_limit_per_hour", 2)
+    monkeypatch.setattr(settings, "daily_ask_limit", 5)
+    spammer = demo.browser()
+    for _ in range(10):
+        _ask(spammer)  # 2 allowed, 8 blocked by the personal limit
+
+    assert _ask(demo.browser(), ip="3.3.3.3").status_code == 200
 
 
 def test_daily_cap_is_shared(demo, monkeypatch):
     monkeypatch.setattr(settings, "daily_ask_limit", 1)
-    assert demo.browser().post("/ask", json={"question": "q"}).status_code == 200
-    assert demo.browser().post("/ask", json={"question": "q"}).status_code == 429
+    assert _ask(demo.browser(), ip="1.1.1.1").status_code == 200
+    assert _ask(demo.browser(), ip="2.2.2.2").status_code == 429
 
 
 def test_upload_rate_limit(demo, sample_pdf, monkeypatch):
@@ -161,3 +183,21 @@ def test_maintenance_removes_expired_uploads_but_keeps_samples(demo, sample_pdf,
 
     assert result["removed_chunks"] > 0
     assert _names(visitor) == {"handbook.pdf": True}
+
+
+def test_oversized_document_refused_before_embedding(demo, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "max_chunks_per_upload", 5)
+    big = tmp_path / "big.txt"
+    big.write_text("\n\n".join(f"Paragraph {i} " + "word " * 120 for i in range(40)))
+    calls_before = demo.embedder_.calls
+
+    response = _upload(demo.browser(), big)
+
+    assert response.status_code == 422
+    assert "online demo indexes up to 5" in response.json()["detail"]
+    assert demo.embedder_.calls == calls_before  # no paid embedding calls made
+
+
+def test_secure_cookie_behind_https_proxy(demo):
+    response = demo.browser().get("/health", headers={"x-forwarded-proto": "https"})
+    assert "secure" in response.headers["set-cookie"].lower()
