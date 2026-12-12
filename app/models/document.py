@@ -7,8 +7,9 @@ class DocumentPage(BaseModel):
     """Text extracted from a single page of a document."""
 
     document_name: str
-    page_number: int  # 1-based
+    page_number: int  # 1-based; a section number for formats without pages
     text: str
+    ocr: bool = False  # True if the text came from OCR
 
 
 class DocumentChunk(BaseModel):

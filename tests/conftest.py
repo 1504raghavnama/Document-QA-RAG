@@ -82,3 +82,39 @@ def vector_store(tmp_path) -> VectorStore:
 
 def make_chunk(text: str, name: str = "doc.pdf", page: int = 1, n: int = 1) -> DocumentChunk:
     return DocumentChunk(chunk_id=f"{name}-{page}-{n}", document_name=name, page_number=page, text=text)
+
+
+@pytest.fixture
+def scanned_pdf(tmp_path) -> Path:
+    """A PDF whose only page is an image of text (no text layer), like a scan."""
+    import pymupdf
+
+    with pymupdf.open() as source:
+        page = source.new_page()
+        page.insert_text((72, 100), "Warranty Policy", fontsize=28)
+        page.insert_text((72, 150), "The warranty period is two years.", fontsize=20)
+        png = page.get_pixmap(dpi=150).tobytes("png")
+
+    path = tmp_path / "scanned.pdf"
+    with pymupdf.open() as scanned:
+        page = scanned.new_page()
+        page.insert_image(page.rect, stream=png)
+        scanned.save(path)
+    return path
+
+
+@pytest.fixture
+def sample_docx(tmp_path) -> Path:
+    import docx
+
+    document = docx.Document()
+    document.add_heading("Leave Policy", level=1)
+    document.add_paragraph("Employees get 24 days of paid leave per year.")
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "Type", "Days"
+    table.cell(1, 0).text, table.cell(1, 1).text = "Sick", "10"
+    document.add_paragraph("Unused leave can be carried forward.")
+
+    path = tmp_path / "policy.docx"
+    document.save(path)
+    return path

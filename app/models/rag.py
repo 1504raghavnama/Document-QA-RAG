@@ -11,12 +11,14 @@ class RetrievedChunk(BaseModel):
     page_number: int
     text: str
     score: float  # cosine similarity, higher = more relevant
+    keyword_score: float | None = None  # BM25 score (hybrid mode only)
 
 
 class IngestResponse(BaseModel):
     document_name: str
     pages: int
     chunks: int
+    ocr_pages: int = 0  # pages whose text came from OCR
 
 
 class DocumentInfo(BaseModel):

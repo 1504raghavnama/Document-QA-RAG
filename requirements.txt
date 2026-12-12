@@ -8,3 +8,6 @@ python-multipart
 google-genai
 PyMuPDF
 chromadb>=1.5
+python-docx
+pytesseract
+Pillow

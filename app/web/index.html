@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document Q&amp;A</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+  /* Palette: paper and ink, with a highlighter for citations */
+  :root {
+    --paper: #fbfbf9;
+    --ink: #000000;
+    --graphite: #5c5f66;
+    --rule: #d9dbde;
+    --shade: #f0f1ee;
+    --marker: #ffe45c;
+    --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+    --sans: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.5 var(--sans);
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    min-height: 100vh;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* ---------- Library (left) ---------- */
+  .library {
+    border-right: 1px solid var(--rule);
+    padding: 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+  }
+  .library h1 { font: 600 20px/1.2 var(--serif); margin: 0; }
+  .library h2 { font-size: 13px; font-weight: 600; color: var(--graphite); margin: 0 0 8px; }
+  .drop {
+    display: block;
+    border: 1.5px dashed var(--graphite);
+    border-radius: 6px;
+    padding: 18px 14px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--graphite);
+    font-size: 14px;
+  }
+  .drop strong { color: var(--ink); font-weight: 600; }
+  .drop.over { border-color: var(--ink); background: var(--shade); }
+  .drop input { display: none; }
+  .status { font-size: 13px; color: var(--graphite); min-height: 1.5em; margin: 6px 0 0; }
+  .status.error { color: var(--ink); font-weight: 600; }
+  .docs { list-style: none; margin: 0; padding: 0; }
+  .docs li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .docs .name { overflow-wrap: anywhere; font-size: 14px; }
+  .docs .meta { font-size: 12px; color: var(--graphite); }
+  .docs button {
+    border: 0;
+    background: none;
+    color: var(--graphite);
+    cursor: pointer;
+    font-size: 13px;
+    padding: 4px 6px;
+    border-radius: 4px;
+  }
+  .docs button:hover { color: var(--ink); background: var(--shade); }
+  .docs .confirm { font-weight: 600; color: var(--ink); }
+  .empty { font-size: 14px; color: var(--graphite); margin: 0; }
+
+  /* ---------- Reading area (right) ---------- */
+  main { display: flex; flex-direction: column; min-width: 0; }
+  .thread { flex: 1; padding: 32px 40px 24px; display: flex; flex-direction: column; gap: 40px; }
+  .intro { max-width: 34em; font: 400 22px/1.4 var(--serif); margin: 8vh 0 0; }
+  .intro p { margin: 0 0 12px; }
+  .intro .hint { font: 15px/1.5 var(--sans); color: var(--graphite); }
+
+  /* Each exchange: answer column + margin notes column */
+  .exchange { display: grid; grid-template-columns: minmax(0, 38em) minmax(220px, 300px); gap: 12px 40px; }
+  .question { grid-column: 1 / -1; font: 600 15px/1.4 var(--sans); }
+  .question .scope { font-weight: 400; color: var(--graphite); }
+  .answer { font: 18px/1.65 var(--serif); margin: 0; }
+  .answer.fallback { color: var(--graphite); font-style: italic; }
+  .answer.pending { color: var(--graphite); font: 15px/1.5 var(--sans); }
+  .cite {
+    font: 600 12px/1 var(--sans);
+    vertical-align: 2px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    border-radius: 3px;
+    padding: 2px 4px;
+    margin: 0 1px;
+    cursor: pointer;
+  }
+  .cite.on { background: var(--marker); }
+
+  /* Margin notes: where each cited passage came from */
+  .notes { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+  .note { border-left: 2px solid var(--rule); padding: 2px 0 2px 10px; transition: background-color .2s; }
+  .note.cited { border-left-color: var(--ink); }
+  .note.on { background: var(--marker); }
+  .note .src { font-weight: 600; overflow-wrap: anywhere; }
+  .note .src span { font-weight: 400; color: var(--graphite); }
+  .note p { margin: 4px 0 0; color: var(--graphite); font: 13px/1.45 var(--serif); }
+  .note.on p { color: var(--ink); }
+  details.more summary { cursor: pointer; color: var(--graphite); font-size: 13px; }
+  details.more .note { margin-top: 10px; }
+
+  /* ---------- Ask bar ---------- */
+  .ask {
+    position: sticky;
+    bottom: 0;
+    background: var(--paper);
+    border-top: 1px solid var(--rule);
+    padding: 16px 40px 20px;
+  }
+  .ask form { display: grid; grid-template-columns: 1fr auto; gap: 10px; max-width: calc(38em + 340px); }
+  .ask textarea {
+    resize: none;
+    border: 1px solid var(--graphite);
+    border-radius: 6px;
+    padding: 10px 12px;
+    background: #fff;
+    min-height: 46px;
+    max-height: 160px;
+  }
+  .ask .row { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--graphite); }
+  .ask select { border: 1px solid var(--rule); border-radius: 4px; padding: 3px 6px; background: #fff; max-width: 260px; }
+  .primary {
+    border: 0;
+    border-radius: 6px;
+    background: var(--ink);
+    color: #fff;
+    padding: 0 22px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .primary:disabled { background: var(--graphite); cursor: progress; }
+  .ask .error { grid-column: 1 / -1; margin: 0; font-size: 14px; font-weight: 600; }
+
+  @media (max-width: 900px) {
+    body { grid-template-columns: 1fr; height: auto; }
+    .library { position: static; height: auto; overflow: visible; border-right: 0; border-bottom: 1px solid var(--rule); }
+    .ask .hint { display: none; }
+    .thread, .ask { padding-left: 18px; padding-right: 18px; }
+    .exchange { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<aside class="library" aria-label="Documents">
+  <h1>Document Q&amp;A</h1>
+
+  <section>
+    <label class="drop" id="drop" tabindex="0">
+      <input type="file" id="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple>
+      <strong>Add documents</strong><br>Drop files here or click to choose. PDF, Word, text or Markdown.
+    </label>
+    <p class="status" id="uploadStatus" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Your documents</h2>
+    <ul class="docs" id="docs"></ul>
+    <p class="empty" id="noDocs" hidden>Nothing here yet. Add a document to start asking questions.</p>
+  </section>
+</aside>
+
+<main>
+  <div class="thread" id="thread" aria-live="polite">
+    <div class="intro" id="intro">
+      <p>Ask anything about your documents. Every answer points to the page it came from.</p>
+      <p class="hint">If the documents don't contain the answer, you'll be told so instead of getting a guess.</p>
+    </div>
+  </div>
+
+  <div class="ask">
+    <form id="askForm">
+      <textarea id="question" rows="1" placeholder="Ask a question about your documents" aria-label="Question" required></textarea>
+      <button class="primary" id="askBtn" type="submit">Ask</button>
+      <div class="row">
+        <label for="scope">Search in</label>
+        <select id="scope"><option value="">All documents</option></select>
+        <span class="hint">Enter to ask, Shift+Enter for a new line</span>
+      </div>
+      <p class="error" id="askError" role="alert" hidden></p>
+    </form>
+  </div>
+</main>
+
+<script>
+  // ---------- Helpers ----------
+  const $ = (id) => document.getElementById(id);
+  const escapeHtml = (text) =>
+    text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // FastAPI errors come as {detail: "..."} or {detail: [{msg: ...}]}
+  async function apiError(response) {
+    try {
+      const body = await response.json();
+      if (typeof body.detail === "string") return body.detail;
+      if (Array.isArray(body.detail)) return body.detail.map((d) => d.msg).join("; ");
+    } catch (_) { /* not JSON */ }
+    return `Request failed (${response.status}).`;
+  }
+
+  // ---------- Documents ----------
+  async function loadDocuments() {
+    let response;
+    try {
+      response = await fetch("/documents");
+    } catch (_) {
+      setStatus("Could not reach the server. Check that it is running.", true);
+      return;
+    }
+    if (!response.ok) return;
+    renderDocuments(await response.json());
+  }
+
+  function renderDocuments(docs) {
+    const list = $("docs");
+    list.innerHTML = "";
+    $("noDocs").hidden = docs.length > 0;
+
+    const scope = $("scope");
+    const selected = scope.value;
+    scope.innerHTML = '<option value="">All documents</option>';
+
+    for (const doc of docs) {
+      const item = document.createElement("li");
+      item.innerHTML = `
+        <div><div class="name">${escapeHtml(doc.document_name)}</div>
+        <div class="meta">${doc.chunks} ${doc.chunks === 1 ? "passage" : "passages"}</div></div>
+        <button type="button" aria-label="Delete ${escapeHtml(doc.document_name)}">Delete</button>`;
+      const button = item.querySelector("button");
+      // Two-step delete instead of a browser confirm dialog
+      button.addEventListener("click", () => {
+        if (button.classList.contains("confirm")) return deleteDocument(doc.document_name);
+        button.classList.add("confirm");
+        button.textContent = "Confirm delete";
+        setTimeout(() => { button.classList.remove("confirm"); button.textContent = "Delete"; }, 4000);
+      });
+      list.appendChild(item);
+
+      const option = new Option(doc.document_name, doc.document_name);
+      scope.appendChild(option);
+    }
+    scope.value = docs.some((d) => d.document_name === selected) ? selected : "";
+  }
+
+  async function deleteDocument(name) {
+    let response;
+    try {
+      response = await fetch(`/documents/${encodeURIComponent(name)}`, { method: "DELETE" });
+    } catch (_) {
+      return setStatus("Could not reach the server. Check that it is running.", true);
+    }
+    setStatus(response.ok ? `Deleted ${name}.` : await apiError(response), !response.ok);
+    loadDocuments();
+  }
+
+  function setStatus(text, isError = false) {
+    const status = $("uploadStatus");
+    status.textContent = text;
+    status.classList.toggle("error", isError);
+  }
+
+  async function uploadFiles(files) {
+    for (const file of files) {
+      setStatus(`Reading ${file.name}…`);
+      const form = new FormData();
+      form.append("file", file);
+      let response;
+      try {
+        response = await fetch("/documents", { method: "POST", body: form });
+      } catch (_) {
+        // Server unreachable: report it and move on to the next file
+        setStatus(`${file.name}: could not reach the server. Check that it is running.`, true);
+        continue;
+      }
+      if (!response.ok) {
+        setStatus(`${file.name}: ${await apiError(response)}`, true);
+        continue;
+      }
+      const result = await response.json();
+      const ocr = result.ocr_pages ? `, ${result.ocr_pages} read with OCR` : "";
+      setStatus(`Added ${result.document_name}: ${result.pages} pages, ${result.chunks} passages${ocr}.`);
+      await loadDocuments();
+    }
+  }
+
+  const drop = $("drop");
+  $("file").addEventListener("change", (e) => { uploadFiles([...e.target.files]); e.target.value = ""; });
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    uploadFiles([...e.dataTransfer.files]);
+  });
+
+  // ---------- Asking ----------
+  function noteHtml(source) {
+    return `<div class="note${source.cited ? " cited" : ""}" data-index="${source.index}">
+      <div class="src">[${source.index}] ${escapeHtml(source.document_name)} <span>p. ${source.page_number}</span></div>
+      <p>${escapeHtml(source.snippet)}${source.snippet.length >= 200 ? "…" : ""}</p></div>`;
+  }
+
+  function renderAnswer(exchange, data) {
+    const answer = exchange.querySelector(".answer");
+    const notes = exchange.querySelector(".notes");
+    answer.classList.remove("pending");
+
+    if (!data.grounded) {
+      answer.classList.add("fallback");
+      answer.textContent = data.answer;
+      return;
+    }
+
+    // Turn [n] markers into buttons linked to their margin note
+    const valid = new Set(data.sources.map((s) => s.index));
+    answer.innerHTML = escapeHtml(data.answer).replace(/\[(\d+)\]/g, (match, n) =>
+      valid.has(Number(n)) ? `<button type="button" class="cite" data-index="${n}" aria-label="Source ${n}">${n}</button>` : match);
+
+    const cited = data.sources.filter((s) => s.cited);
+    const others = data.sources.filter((s) => !s.cited);
+    notes.innerHTML = cited.map(noteHtml).join("") +
+      (others.length ? `<details class="more"><summary>Also searched (${others.length})</summary>${others.map(noteHtml).join("")}</details>` : "");
+
+    // Highlight a citation and its source together
+    const toggle = (index, on) => exchange.querySelectorAll(`[data-index="${index}"]`)
+      .forEach((el) => el.classList.toggle("on", on));
+    answer.querySelectorAll(".cite").forEach((button) => {
+      const index = button.dataset.index;
+      button.addEventListener("mouseenter", () => toggle(index, true));
+      button.addEventListener("mouseleave", () => toggle(index, false));
+      button.addEventListener("focus", () => toggle(index, true));
+      button.addEventListener("blur", () => toggle(index, false));
+      button.addEventListener("click", () => {
+        const note = notes.querySelector(`.note[data-index="${index}"]`);
+        if (note) note.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+    });
+  }
+
+  async function ask(question) {
+    const scope = $("scope").value;
+    $("intro")?.remove();
+
+    const exchange = document.createElement("article");
+    exchange.className = "exchange";
+    exchange.innerHTML = `
+      <div class="question">${escapeHtml(question)}${scope ? ` <span class="scope">in ${escapeHtml(scope)}</span>` : ""}</div>
+      <p class="answer pending">Searching your documents…</p>
+      <div class="notes"></div>`;
+    $("thread").appendChild(exchange);
+    exchange.scrollIntoView({ block: "end" });
+
+    let response;
+    try {
+      response = await fetch("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(scope ? { question, document_name: scope } : { question }),
+      });
+    } catch (_) {
+      exchange.remove();
+      throw new Error("Could not reach the server. Check that it is running, then ask again.");
+    }
+    if (!response.ok) {
+      exchange.remove();
+      throw new Error(await apiError(response));
+    }
+    renderAnswer(exchange, await response.json());
+    exchange.scrollIntoView({ block: "nearest" });
+  }
+
+  const questionBox = $("question");
+  questionBox.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("askForm").requestSubmit(); }
+  });
+  // Grow the box with its content
+  questionBox.addEventListener("input", () => {
+    questionBox.style.height = "auto";
+    questionBox.style.height = `${questionBox.scrollHeight}px`;
+  });
+
+  $("askForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const question = questionBox.value.trim();
+    if (!question) return;
+    const button = $("askBtn");
+    const error = $("askError");
+    error.hidden = true;
+    button.disabled = true;
+    button.textContent = "Asking…";
+    try {
+      await ask(question);
+      questionBox.value = "";
+      questionBox.style.height = "auto";
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Ask";
+      questionBox.focus();
+    }
+  });
+
+  loadDocuments();
+</script>
+</body>
+</html>

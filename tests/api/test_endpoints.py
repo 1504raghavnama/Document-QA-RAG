@@ -123,6 +123,33 @@ def test_ask_can_filter_by_document(client, sample_pdf):
     assert {s["document_name"] for s in body["sources"]} == {"b.pdf"}
 
 
+def test_upload_docx_and_ask(client, sample_docx):
+    with open(sample_docx, "rb") as f:
+        upload = client.post("/documents", files={"file": ("policy.docx", f)})
+    assert upload.status_code == 201
+
+    body = client.post("/ask", json={"question": "How many days of paid leave per year?"}).json()
+    assert body["grounded"] is True
+    assert body["sources"][0]["document_name"] == "policy.docx"
+
+
+def test_upload_markdown(client, tmp_path):
+    md = tmp_path / "faq.md"
+    md.write_text("# FAQ\n\nSupport is available 24/7.")
+    with open(md, "rb") as f:
+        assert client.post("/documents", files={"file": ("faq.md", f)}).status_code == 201
+
+
+def test_upload_scanned_pdf_reports_ocr_pages(client, scanned_pdf):
+    import shutil
+
+    if shutil.which("tesseract") is None:
+        pytest.skip("Tesseract not installed")
+    response = _upload(client, scanned_pdf)
+    assert response.status_code == 201
+    assert response.json()["ocr_pages"] == 1
+
+
 def test_failed_reupload_keeps_previous_file_and_index(client, sample_pdf, empty_pdf):
     _upload(client, sample_pdf, name="policy.pdf")
     stored = (settings.upload_dir / "policy.pdf").read_bytes()
@@ -138,3 +165,28 @@ def test_case_only_name_conflict_rejected(client, sample_pdf):
     _upload(client, sample_pdf, name="Report.pdf")
     assert _upload(client, sample_pdf, name="report.pdf").status_code == 409
     assert _upload(client, sample_pdf, name="Report.pdf").status_code == 201
+
+
+def test_rerank_setting_adds_llm_call(client, sample_pdf, monkeypatch):
+    _upload(client, sample_pdf)
+    monkeypatch.setattr(settings, "rerank_enabled", True)
+    monkeypatch.setattr(settings, "min_keyword_coverage", 0.0)  # let both pages through
+
+    client.post("/ask", json={"question": "refund within 30 days of purchase"})
+
+    assert len(client.llm.prompts) == 2  # rerank + answer
+    assert "Rank the passages" in client.llm.prompts[0]
+
+
+def test_web_ui_is_served(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert 'id="askForm"' in response.text
+    # The page must call the same endpoints the API exposes
+    for path in ('"/ask"', '"/documents"'):
+        assert path in response.text
+
+
+def test_web_ui_not_in_api_docs(client):
+    assert "/" not in client.get("/openapi.json").json()["paths"]
