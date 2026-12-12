@@ -1,5 +1,6 @@
 """Pure metric functions for retrieval and answer quality."""
 
+import re
 from statistics import mean
 
 from app.eval.dataset import RelevantSource
@@ -31,12 +32,21 @@ def source_recall(retrieved: list[tuple[str, int]], relevant: list[RelevantSourc
     return found / len(relevant)
 
 
+CITATION = re.compile(r"\[\d+\]")
+
+
+def _mentions(text: str, fact: str) -> bool:
+    """Whole-word, case-insensitive match: "3" matches "3 days" but not "30" or "[3]"."""
+    return re.search(rf"(?<!\w){re.escape(fact)}(?!\w)", text, re.IGNORECASE) is not None
+
+
 def fact_recall(answer: str, must_include: list[str]) -> float | None:
     """Share of required facts mentioned in the answer (None if none are defined)."""
     if not must_include:
         return None
-    text = answer.lower()
-    return sum(fact.lower() in text for fact in must_include) / len(must_include)
+    # Citation markers like [3] must not count as the number 3
+    text = CITATION.sub(" ", answer)
+    return sum(_mentions(text, fact) for fact in must_include) / len(must_include)
 
 
 def safe_mean(values: list[float | None]) -> float | None:

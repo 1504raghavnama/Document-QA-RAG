@@ -49,12 +49,16 @@ class Retriever:
         k = top_k or self.top_k
         query_embedding = self.embedder.embed_query(question)
 
-        if self.mode == "dense":
-            hits = self.vector_store.search(query_embedding, top_k=k, document_name=document_name)
-            # Relevance gate: weak matches are a main source of hallucinated answers
-            return [hit for hit in hits if hit.score >= self.min_similarity]
+        # A reranker needs a wider pool to choose from
+        pool = max(k, self.candidate_pool) if (self.reranker or self.mode == "hybrid") else k
 
-        candidates = self._hybrid_candidates(question, query_embedding, max(k, self.candidate_pool), document_name)
+        if self.mode == "dense":
+            hits = self.vector_store.search(query_embedding, top_k=pool, document_name=document_name)
+            # Relevance gate: weak matches are a main source of hallucinated answers
+            candidates = [hit for hit in hits if hit.score >= self.min_similarity]
+        else:
+            candidates = self._hybrid_candidates(question, query_embedding, pool, document_name)
+
         if self.reranker:
             candidates = self.reranker.rerank(question, candidates)
         return candidates[:k]
@@ -83,7 +87,8 @@ class Retriever:
         ])
 
         results = []
-        for chunk_id in fused:
+        # Skip ids the keyword index knows but the store no longer has (deleted elsewhere)
+        for chunk_id in (c for c in fused if c in by_id):
             chunk = by_id[chunk_id].model_copy(update={"keyword_score": round(keyword_scores.get(chunk_id, 0.0), 4)})
             # Keep a chunk if it is semantically close OR contains most of the query's terms
             if chunk.score >= self.min_similarity or term_coverage(question, chunk.text) >= self.min_keyword_coverage:
