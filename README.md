@@ -45,7 +45,8 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 | Upload / list / delete documents via REST API | ✅ |
 | Filter questions to a single document | ✅ |
 | Offline test suite (Gemini mocked) + opt-in live tests | ✅ |
-| Web UI, Docker | 🔜 |
+| Web UI: upload, manage documents, ask with highlighted citations | ✅ |
+| Docker | 🔜 |
 
 ---
 
@@ -88,6 +89,7 @@ Document-QA-RAG/
 │   │       ├── health.py          # GET  /health
 │   │       ├── documents.py       # POST/GET/DELETE /documents
 │   │       ├── ask.py             # POST /ask   (RAG)
+│   │       ├── web.py             # GET  /      (web UI)
 │   │       └── chat.py            # POST /chat  (raw LLM)
 │   ├── core/
 │   │   ├── config.py              # Settings from env / .env
@@ -96,6 +98,8 @@ Document-QA-RAG/
 │   │   ├── document.py            # DocumentPage, DocumentChunk
 │   │   ├── rag.py                 # Ask/Ingest/Source schemas
 │   │   └── chat.py                # ChatRequest, ChatResponse
+│   ├── web/
+│   │   └── index.html             # Single-page UI (no build step)
 │   ├── services/
 │   │   ├── document_service.py    # Picks a loader by file type
 │   │   ├── loaders/
@@ -242,7 +246,8 @@ Settings live in `app/core/config.py` and are read from environment variables or
 uvicorn app.main:app --reload
 ```
 
-- Swagger UI: <http://127.0.0.1:8000/docs> (upload files and ask questions from the browser)
+- **Web app: <http://127.0.0.1:8000>**: add documents, ask questions, hover a citation number to highlight the passage it came from
+- Swagger UI: <http://127.0.0.1:8000/docs>
 - ReDoc: <http://127.0.0.1:8000/redoc>
 
 The server starts without an API key; Gemini clients are created on first use.
@@ -250,6 +255,10 @@ The server starts without an API key; Gemini clients are created on first use.
 ---
 
 ## API Reference
+
+### `GET /`
+
+The web UI: a single HTML page with vanilla JavaScript that calls the endpoints below. No build step or extra dependencies.
 
 ### `GET /health`
 
@@ -457,7 +466,7 @@ OCR tests are skipped automatically if Tesseract isn't installed. Offline tests 
 - [x] OCR fallback for scanned PDFs
 - [x] Hybrid retrieval (BM25 + dense) and reranking
 - [x] RAG evaluation (retrieval metrics, fact recall, refusal accuracy, LLM judge)
-- [ ] Web UI
+- [x] Web UI
 - [ ] Docker
 
 ---

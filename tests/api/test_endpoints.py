@@ -176,3 +176,17 @@ def test_rerank_setting_adds_llm_call(client, sample_pdf, monkeypatch):
 
     assert len(client.llm.prompts) == 2  # rerank + answer
     assert "Rank the passages" in client.llm.prompts[0]
+
+
+def test_web_ui_is_served(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert 'id="askForm"' in response.text
+    # The page must call the same endpoints the API exposes
+    for path in ('"/ask"', '"/documents"'):
+        assert path in response.text
+
+
+def test_web_ui_not_in_api_docs(client):
+    assert "/" not in client.get("/openapi.json").json()["paths"]
