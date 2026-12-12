@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # --- LLM (Gemini) ---
     gemini_api_key: str = Field(default="", validation_alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.7-flash", validation_alias="GEMINI_MODEL")
+    # Retries for temporary errors (503 overloaded, 429 rate limit); waits 2s, 4s, 8s, 16s
+    gemini_max_retries: int = Field(default=4, validation_alias="GEMINI_MAX_RETRIES")
+    gemini_retry_base_delay: float = Field(default=2.0, validation_alias="GEMINI_RETRY_BASE_DELAY")
 
     # --- Embeddings (Gemini) ---
     embedding_model: str = Field(default="gemini-embedding-001", validation_alias="EMBEDDING_MODEL")

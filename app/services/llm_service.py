@@ -5,6 +5,7 @@ from google.genai import types
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.services.retry import call_with_retry
 
 
 # We never pass tools, so turn off the SDK's automatic function calling
@@ -30,10 +31,13 @@ class LLMService:
     def generate(self, prompt: str) -> str:
         """Send a prompt to Gemini and return the text reply."""
         try:
-            response = self.client.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=GENERATION_CONFIG,
+            # Temporary errors (e.g. 503 "high demand") are retried with backoff
+            response = call_with_retry(
+                lambda: self.client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=GENERATION_CONFIG,
+                )
             )
         except Exception as exc:  # SDK raises several error types
             raise ExternalServiceError(f"LLM request failed: {exc}") from exc

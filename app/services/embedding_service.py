@@ -7,6 +7,7 @@ from google.genai import types
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+from app.services.retry import call_with_retry
 
 
 class Embedder(Protocol):
@@ -55,13 +56,16 @@ class EmbeddingService:
         if not texts:
             return []
         try:
-            result = self.client.models.embed_content(
-                model=self.model,
-                contents=texts,
-                config=types.EmbedContentConfig(
-                    task_type=task_type,
-                    output_dimensionality=self.dimensions,
-                ),
+            # Temporary errors (e.g. 503 "high demand") are retried with backoff
+            result = call_with_retry(
+                lambda: self.client.models.embed_content(
+                    model=self.model,
+                    contents=texts,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type,
+                        output_dimensionality=self.dimensions,
+                    ),
+                )
             )
         except Exception as exc:  # SDK raises several error types
             raise ExternalServiceError(f"Embedding request failed: {exc}") from exc

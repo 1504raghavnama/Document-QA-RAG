@@ -1,0 +1,49 @@
+"""Retry helper for temporary Gemini failures (overload, rate limits, network blips)."""
+
+import logging
+import random
+import time
+from typing import Callable, TypeVar
+
+import httpx
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
+
+# 429 = rate limited, 5xx = server busy/unavailable: worth trying again
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+def is_retryable(exc: Exception) -> bool:
+    """True for errors that usually go away if you wait (not bad keys or bad requests)."""
+    if getattr(exc, "code", None) in RETRYABLE_STATUS:
+        return True
+    return isinstance(exc, (httpx.TimeoutException, httpx.NetworkError))
+
+
+def call_with_retry(
+    func: Callable[[], T],
+    max_retries: int | None = None,
+    base_delay: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> T:
+    """Run func; on a retryable error wait 2s, 4s, 8s... (plus jitter) and try again.
+
+    Non-retryable errors, and the last failure, are raised unchanged.
+    """
+    retries = settings.gemini_max_retries if max_retries is None else max_retries
+    delay = settings.gemini_retry_base_delay if base_delay is None else base_delay
+
+    for attempt in range(retries + 1):
+        try:
+            return func()
+        except Exception as exc:
+            if attempt == retries or not is_retryable(exc):
+                raise
+            # Exponential backoff with jitter so parallel clients don't retry in lockstep
+            wait = delay * (2**attempt) + random.uniform(0, delay)
+            logger.warning("Gemini call failed (%s); retry %d/%d in %.1fs", exc, attempt + 1, retries, wait)
+            sleep(wait)
+    raise AssertionError("unreachable")

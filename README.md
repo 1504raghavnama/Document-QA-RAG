@@ -214,6 +214,8 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `ENVIRONMENT` | `development` | Environment label |
 | `GEMINI_API_KEY` | *(empty)* | **Required** for `/ask`, `/chat`, uploads |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Text generation model |
+| `GEMINI_MAX_RETRIES` | `4` | Retries for temporary errors (503 overloaded, 429 rate limit, timeouts) |
+| `GEMINI_RETRY_BASE_DELAY` | `2.0` | First wait in seconds; doubles each retry (2, 4, 8, 16) |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
 | `EMBEDDING_DIMENSIONS` | `768` | Vector size (changing it needs a fresh index) |
 | `EMBEDDING_BATCH_SIZE` | `100` | Texts per embedding request |
@@ -354,7 +356,7 @@ When nothing relevant is found:
 | `413` | File larger than `MAX_UPLOAD_MB` |
 | `415` | Unsupported file type |
 | `422` | Invalid request body, or a file with no extractable text |
-| `502` | Gemini call failed or `GEMINI_API_KEY` is missing (bad key, quota, network) |
+| `502` | Gemini call failed after retries, or `GEMINI_API_KEY` is missing (bad key, quota, network) |
 
 ---
 
