@@ -43,6 +43,13 @@ def test_fact_recall_is_case_insensitive():
     assert fact_recall("anything", []) is None
 
 
+def test_fact_recall_ignores_citations_and_partial_numbers():
+    assert fact_recall("Up to three days a week [3].", ["3"]) == 0.0
+    assert fact_recall("Carry forward 18 days [1].", ["8"]) == 0.0
+    assert fact_recall("Remote work: 3 days per week [2].", ["3"]) == 1.0
+    assert fact_recall("Uses AES-256 at rest.", ["aes-256"]) == 1.0
+
+
 def test_safe_mean_ignores_none():
     assert safe_mean([1.0, None, 0.0]) == 0.5
     assert safe_mean([None]) is None
