@@ -52,3 +52,51 @@ def test_api_errors_are_wrapped():
 
     with pytest.raises(ExternalServiceError):
         EmbeddingService(client=client).embed_query("q")
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.slept = []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def test_rate_limiter_paces_by_texts_per_minute():
+    from app.services.embedding_service import RateLimiter
+
+    clock = FakeClock()
+    limiter = RateLimiter(per_minute=90, clock=clock.time, sleep=clock.sleep)
+
+    limiter.acquire(90)   # fills the minute
+    limiter.acquire(10)   # must wait for the window to clear
+
+    assert clock.slept and 59.9 < clock.slept[0] < 60.2
+
+
+def test_embedding_batches_capped_by_rate_limit():
+    from app.services.embedding_service import RateLimiter
+
+    clock = FakeClock()
+    client = _client_returning()
+    service = EmbeddingService(client=client, batch_size=100,
+                               rate_limiter=RateLimiter(90, clock=clock.time, sleep=clock.sleep))
+
+    vectors = service.embed_documents([f"t{i}" for i in range(200)])
+
+    assert len(vectors) == 200
+    sizes = [len(c.kwargs["contents"]) for c in client.models.embed_content.call_args_list]
+    assert sizes == [90, 90, 20]
+    assert len(clock.slept) == 2  # waited twice for the minute window
+
+
+def test_zero_disables_pacing():
+    from app.services.embedding_service import RateLimiter
+
+    limiter = RateLimiter(0, sleep=lambda s: pytest.fail("should not sleep"))
+    limiter.acquire(10_000)

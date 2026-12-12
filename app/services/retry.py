@@ -2,6 +2,7 @@
 
 import logging
 import random
+import re
 import time
 from typing import Callable, TypeVar
 
@@ -14,6 +15,17 @@ T = TypeVar("T")
 
 # 429 = rate limited, 5xx = server busy/unavailable: worth trying again
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+# Gemini says how long to wait, e.g. "retryDelay': '35s'" or "Please retry in 35.59s"
+RETRY_HINT = re.compile(r"(?:retryDelay['\"]?\s*:\s*['\"]|retry in )(\d+(?:\.\d+)?)s", re.IGNORECASE)
+
+
+def server_retry_delay(exc: Exception) -> float | None:
+    """Seconds the API asked us to wait, if the error says so."""
+    # The message can contain the hint twice (rounded and exact); take the longest
+    hints = [float(v) for v in RETRY_HINT.findall(str(exc))]
+    return max(hints) if hints else None
 
 
 def is_retryable(exc: Exception) -> bool:
@@ -42,8 +54,12 @@ def call_with_retry(
         except Exception as exc:
             if attempt == retries or not is_retryable(exc):
                 raise
-            # Exponential backoff with jitter so parallel clients don't retry in lockstep
-            wait = delay * (2**attempt) + random.uniform(0, delay)
+            hint = server_retry_delay(exc)
+            if hint is not None and hint > settings.gemini_max_retry_wait:
+                # e.g. a daily quota that resets in hours: waiting won't help, fail now
+                raise
+            # Use the server's hint when given, else exponential backoff; jitter avoids lockstep retries
+            wait = (hint if hint is not None else delay * (2**attempt)) + random.uniform(0, delay)
             logger.warning("Gemini call failed (%s); retry %d/%d in %.1fs", exc, attempt + 1, retries, wait)
             sleep(wait)
     raise AssertionError("unreachable")
