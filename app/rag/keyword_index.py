@@ -21,9 +21,19 @@ STOPWORDS = frozenset(
 
 
 def tokenize(text: str) -> list[str]:
-    """Lower-case word tokens; keeps codes like 'err-4012' or '7.3' intact."""
-    tokens = (t.strip("-.") for t in TOKEN.findall(text.lower()))
-    return [t for t in tokens if t and t not in STOPWORDS]
+    """Lower-case word tokens; keeps codes like 'err-4012' or '7.3' intact.
+
+    Hyphenated tokens also yield their parts ("unit-5" -> "unit-5", "unit", "5"),
+    so a question saying "unit" still matches a heading written "Unit-5".
+    """
+    result: list[str] = []
+    for token in (t.strip("-.") for t in TOKEN.findall(text.lower())):
+        if not token:
+            continue
+        result.append(token)
+        if "-" in token:
+            result.extend(part for part in token.split("-") if part)
+    return [t for t in result if t not in STOPWORDS]
 
 
 @dataclass
