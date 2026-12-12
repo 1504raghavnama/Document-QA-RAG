@@ -11,7 +11,9 @@ def test_generate_returns_model_text():
     llm = LLMService(model="test-model", client=client)
 
     assert llm.generate("ping") == "LLM service working."
-    client.models.generate_content.assert_called_once_with(model="test-model", contents="ping")
+    call = client.models.generate_content.call_args.kwargs
+    assert (call["model"], call["contents"]) == ("test-model", "ping")
+    assert call["config"].automatic_function_calling.disable is True
 
 
 def test_generate_handles_empty_reply():

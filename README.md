@@ -210,7 +210,7 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `COLLECTION_NAME` | `documents` | ChromaDB collection |
 | `MAX_UPLOAD_MB` | `20` | Upload size limit |
 | `TOP_K` | `5` | Chunks retrieved per question |
-| `MIN_SIMILARITY` | `0.5` | Cosine similarity cut-off (0–1). Raise for stricter answers, lower if relevant chunks are being dropped |
+| `MIN_SIMILARITY` | `0.6` | Cosine similarity cut-off (0–1). Raise for stricter answers, lower if relevant chunks are being dropped |
 
 > `.env` and `data/` are git-ignored. Never commit real keys.
 > If you change `EMBEDDING_MODEL` or `EMBEDDING_DIMENSIONS`, delete `data/chroma` and re-upload your documents.
