@@ -253,6 +253,7 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `DAILY_UPLOAD_LIMIT` | `50` | Demo mode: uploads per day across all visitors |
 | `MAX_CHUNKS_PER_UPLOAD` | `300` | Demo mode: larger documents are refused before any embedding calls are made |
 | `CRON_SECRET` | *(empty)* | Protects `/internal/maintenance`; Vercel's cron sends it automatically |
+| `AUTO_SEED_SAMPLES` | `true` | Demo mode: if there are no sample documents yet, the small files in `demo/samples/` are indexed on the first page load |
 | `TOP_K` | `5` | Chunks retrieved per question |
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (vector + BM25) or `dense` (vector only) |
 | `CANDIDATE_POOL` | `20` | Candidates taken from each search before fusion/rerank |
@@ -516,6 +517,8 @@ Create a key at [Google AI Studio](https://aistudio.google.com). For a public de
 **4. Daily maintenance**
 `vercel.json` schedules `/internal/maintenance` once a day. It removes visitor uploads older than 24 h and keeps the free Qdrant cluster from being suspended for inactivity.
 
+Until you add your own samples, the site indexes the three small example files in `demo/samples/` on its first page load, so visitors can try it straight away.
+
 **5. Add your sample documents (from your computer)**
 Put the files in a `demo_docs/` folder (git-ignored), add `QDRANT_URL` and `QDRANT_API_KEY` to your local `.env`, then:
 
@@ -523,6 +526,7 @@ Put the files in a `demo_docs/` folder (git-ignored), add `QDRANT_URL` and `QDRA
 python -m scripts.index_demo demo_docs            # index (or re-index) every file
 python -m scripts.index_demo --list               # check what's live
 python -m scripts.index_demo demo_docs --replace  # also remove samples no longer in the folder
+# --replace also removes the bundled example samples
 ```
 
 This uses your local Tesseract and has no time limit, so 100+ page scanned PDFs are fine.

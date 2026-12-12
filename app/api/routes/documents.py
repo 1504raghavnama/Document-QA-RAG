@@ -13,6 +13,7 @@ from app.core.rate_limit import limit_upload
 from app.core.session import get_owner, get_visible_owners
 from app.models.rag import DocumentInfo, IngestResponse
 from app.rag.ingestion import IngestionPipeline
+from app.rag.samples import seed_samples_if_empty
 from app.rag.vector_store import VectorStore
 from app.services.loaders import SUPPORTED_EXTENSIONS
 
@@ -85,9 +86,12 @@ def upload_document(
 @router.get("", response_model=list[DocumentInfo])
 def list_documents(
     store: VectorStore = Depends(get_vector_store),
+    pipeline: IngestionPipeline = Depends(get_ingestion_pipeline),
     owners: list[str] | None = Depends(get_visible_owners),
 ) -> list[DocumentInfo]:
     """List the documents you can search (yours + shared samples) with their chunk counts."""
+    # Fresh demo deployment: index the bundled samples once (no-op afterwards)
+    seed_samples_if_empty(store, pipeline)
     return store.list_documents(owners=owners)
 
 

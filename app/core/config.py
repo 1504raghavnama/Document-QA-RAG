@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     daily_upload_limit: int = Field(default=50, validation_alias="DAILY_UPLOAD_LIMIT")
     # Each passage costs an embedding call: refuse demo uploads that would need more (0 = no limit)
     max_chunks_per_upload: int = Field(default=300, validation_alias="MAX_CHUNKS_PER_UPLOAD")
+    # Index the small bundled samples (demo/samples/) when the demo has no samples yet
+    auto_seed_samples: bool = Field(default=True, validation_alias="AUTO_SEED_SAMPLES")
     # Vercel cron sends "Authorization: Bearer <CRON_SECRET>" to the maintenance endpoint
     cron_secret: str = Field(default="", validation_alias="CRON_SECRET")
 
