@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,6 +49,14 @@ class Settings(BaseSettings):
     top_k: int = Field(default=5, validation_alias="TOP_K")
     # Chunks below this cosine similarity are treated as irrelevant
     min_similarity: float = Field(default=0.6, validation_alias="MIN_SIMILARITY")
+    # "hybrid" = vector + BM25 keyword search fused with RRF; "dense" = vector only
+    retrieval_mode: Literal["dense", "hybrid"] = Field(default="hybrid", validation_alias="RETRIEVAL_MODE")
+    # Candidates gathered from each search before fusion / reranking
+    candidate_pool: int = Field(default=20, validation_alias="CANDIDATE_POOL")
+    # Hybrid gate: also keep chunks containing at least this share of the question's terms
+    min_keyword_coverage: float = Field(default=0.5, validation_alias="MIN_KEYWORD_COVERAGE")
+    # Extra Gemini call per question that reorders candidates by relevance
+    rerank_enabled: bool = Field(default=False, validation_alias="RERANK_ENABLED")
 
     model_config = SettingsConfigDict(
         env_file=".env",

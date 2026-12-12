@@ -12,6 +12,7 @@ from pathlib import Path
 from app.core.config import settings
 from app.rag.ingestion import IngestionPipeline
 from app.rag.qa import QAPipeline
+from app.rag.reranker import LLMReranker
 from app.rag.retriever import Retriever
 from app.rag.vector_store import VectorStore
 from app.services.chunking_service import ChunkingService
@@ -27,8 +28,20 @@ def main(pdf_path: str, question: str) -> None:
     ingest = IngestionPipeline(DocumentService(), ChunkingService(), embedder, store).ingest(pdf_path)
     print(f"Indexed {ingest.document_name}: {ingest.pages} pages, {ingest.chunks} chunks\n")
 
-    retriever = Retriever(embedder, store, top_k=settings.top_k, min_similarity=settings.min_similarity)
-    response = QAPipeline(retriever, LLMService()).ask(question)
+    llm = LLMService()
+    # Same retrieval settings as the API (hybrid / rerank come from .env)
+    retriever = Retriever(
+        embedder,
+        store,
+        top_k=settings.top_k,
+        min_similarity=settings.min_similarity,
+        mode=settings.retrieval_mode,
+        candidate_pool=settings.candidate_pool,
+        min_keyword_coverage=settings.min_keyword_coverage,
+        reranker=LLMReranker(llm) if settings.rerank_enabled else None,
+    )
+    response = QAPipeline(retriever, llm).ask(question)
+    print(f"Retrieval: {settings.retrieval_mode}, rerank: {settings.rerank_enabled}")
 
     print(f"Q: {question}\nA: {response.answer}\n")
     for source in response.sources:

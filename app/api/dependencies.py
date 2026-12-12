@@ -10,6 +10,7 @@ from fastapi import Depends
 from app.core.config import settings
 from app.rag.ingestion import IngestionPipeline
 from app.rag.qa import QAPipeline
+from app.rag.reranker import LLMReranker
 from app.rag.retriever import Retriever
 from app.rag.vector_store import VectorStore
 from app.services.chunking_service import ChunkingService
@@ -56,5 +57,10 @@ def get_qa_pipeline(
         vector_store=vector_store,
         top_k=settings.top_k,
         min_similarity=settings.min_similarity,
+        mode=settings.retrieval_mode,
+        candidate_pool=settings.candidate_pool,
+        min_keyword_coverage=settings.min_keyword_coverage,
+        # Optional extra Gemini call that reorders candidates
+        reranker=LLMReranker(llm) if settings.rerank_enabled else None,
     )
     return QAPipeline(retriever=retriever, llm=llm)

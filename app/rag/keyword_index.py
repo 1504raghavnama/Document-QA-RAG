@@ -1,0 +1,89 @@
+"""BM25 keyword index for exact-term matching (codes, names, numbers).
+
+Dense embeddings capture meaning but often miss exact tokens such as
+"ERR-4012" or "Section 7.3"; BM25 catches those.
+"""
+
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass
+
+TOKEN = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+
+# Very common words that carry no search signal
+STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from how i in is it of on or that the this "
+    "to was what when where which who why will with you your".split()
+)
+
+
+def tokenize(text: str) -> list[str]:
+    """Lower-case word tokens; keeps codes like 'err-4012' or '7.3' intact."""
+    return [t for t in TOKEN.findall(text.lower()) if t not in STOPWORDS]
+
+
+@dataclass
+class _Doc:
+    chunk_id: str
+    document_name: str
+    term_counts: Counter
+    length: int
+
+
+class BM25Index:
+    """In-memory BM25 (Okapi) index over chunk texts."""
+
+    def __init__(self, k1: float = 1.5, b: float = 0.75):
+        self.k1 = k1
+        self.b = b
+        self.docs: list[_Doc] = []
+        self.doc_freq: Counter = Counter()
+        self.avg_length = 0.0
+
+    def build(self, chunks: list[tuple[str, str, str]]) -> "BM25Index":
+        """chunks: (chunk_id, document_name, text) tuples."""
+        self.docs = []
+        self.doc_freq = Counter()
+        for chunk_id, document_name, text in chunks:
+            tokens = tokenize(text)
+            counts = Counter(tokens)
+            self.docs.append(_Doc(chunk_id, document_name, counts, len(tokens)))
+            self.doc_freq.update(counts.keys())
+        self.avg_length = sum(d.length for d in self.docs) / len(self.docs) if self.docs else 0.0
+        return self
+
+    def search(self, query: str, top_n: int, document_name: str | None = None) -> list[tuple[str, float]]:
+        """Return (chunk_id, bm25_score) pairs with score > 0, best first."""
+        terms = set(tokenize(query))
+        if not terms or not self.docs:
+            return []
+
+        total = len(self.docs)
+        scored = []
+        for doc in self.docs:
+            if document_name and doc.document_name != document_name:
+                continue
+            score = 0.0
+            for term in terms:
+                tf = doc.term_counts.get(term, 0)
+                if not tf:
+                    continue
+                df = self.doc_freq[term]
+                idf = math.log(1 + (total - df + 0.5) / (df + 0.5))
+                # Length normalisation: long chunks don't win just by repeating words
+                norm = self.k1 * (1 - self.b + self.b * doc.length / (self.avg_length or 1))
+                score += idf * tf * (self.k1 + 1) / (tf + norm)
+            if score > 0:
+                scored.append((doc.chunk_id, score))
+
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return scored[:top_n]
+
+
+def term_coverage(query: str, text: str) -> float:
+    """Fraction of the query's meaningful terms that appear in the text (0-1)."""
+    terms = set(tokenize(query))
+    if not terms:
+        return 0.0
+    return len(terms & set(tokenize(text))) / len(terms)
