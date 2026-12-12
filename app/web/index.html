@@ -225,7 +225,13 @@
 
   // ---------- Documents ----------
   async function loadDocuments() {
-    const response = await fetch("/documents");
+    let response;
+    try {
+      response = await fetch("/documents");
+    } catch (_) {
+      setStatus("Could not reach the server. Check that it is running.", true);
+      return;
+    }
     if (!response.ok) return;
     renderDocuments(await response.json());
   }
@@ -262,7 +268,12 @@
   }
 
   async function deleteDocument(name) {
-    const response = await fetch(`/documents/${encodeURIComponent(name)}`, { method: "DELETE" });
+    let response;
+    try {
+      response = await fetch(`/documents/${encodeURIComponent(name)}`, { method: "DELETE" });
+    } catch (_) {
+      return setStatus("Could not reach the server. Check that it is running.", true);
+    }
     setStatus(response.ok ? `Deleted ${name}.` : await apiError(response), !response.ok);
     loadDocuments();
   }
@@ -278,7 +289,14 @@
       setStatus(`Reading ${file.name}…`);
       const form = new FormData();
       form.append("file", file);
-      const response = await fetch("/documents", { method: "POST", body: form });
+      let response;
+      try {
+        response = await fetch("/documents", { method: "POST", body: form });
+      } catch (_) {
+        // Server unreachable: report it and move on to the next file
+        setStatus(`${file.name}: could not reach the server. Check that it is running.`, true);
+        continue;
+      }
       if (!response.ok) {
         setStatus(`${file.name}: ${await apiError(response)}`, true);
         continue;
@@ -358,11 +376,17 @@
     $("thread").appendChild(exchange);
     exchange.scrollIntoView({ block: "end" });
 
-    const response = await fetch("/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(scope ? { question, document_name: scope } : { question }),
-    });
+    let response;
+    try {
+      response = await fetch("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(scope ? { question, document_name: scope } : { question }),
+      });
+    } catch (_) {
+      exchange.remove();
+      throw new Error("Could not reach the server. Check that it is running, then ask again.");
+    }
     if (!response.ok) {
       exchange.remove();
       throw new Error(await apiError(response));
