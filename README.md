@@ -36,12 +36,13 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 | Gemini embeddings (`gemini-embedding-001`) | ✅ |
 | Persistent vector store (ChromaDB, cosine similarity) | ✅ |
 | Relevance-gated retrieval (top-k + similarity threshold) | ✅ |
+| Hybrid retrieval: vector + BM25 keyword search, fused with RRF | ✅ |
+| Optional Gemini reranking of candidates | ✅ |
 | Grounded answers with numbered page citations | ✅ |
 | Retrieval & generation fallbacks ("I don't know") | ✅ |
 | Upload / list / delete documents via REST API | ✅ |
 | Filter questions to a single document | ✅ |
 | Offline test suite (Gemini mocked) + opt-in live tests | ✅ |
-| Hybrid retrieval (BM25 + dense) and reranking | 🔜 |
 | RAG evaluation, Web UI, Docker | 🔜 |
 
 ---
@@ -57,7 +58,7 @@ flowchart LR
         D --> E[(ChromaDB)]
     end
     subgraph Question answering
-        Q[POST /ask] --> R[Retriever<br/>embed query + search<br/>+ similarity gate]
+        Q[POST /ask] --> R[Retriever<br/>vector + BM25 search<br/>RRF fusion + relevance gate<br/>optional rerank]
         E --> R
         R -->|no relevant chunks| F[Fallback answer]
         R -->|chunks| P[Prompt builder<br/>numbered context]
@@ -67,7 +68,7 @@ flowchart LR
 ```
 
 1. **Ingest:** the uploaded file is turned into pages by a format-specific loader (scanned PDF pages go through OCR), each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
-2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`), the top-k most similar chunks are fetched, and anything below `MIN_SIMILARITY` is dropped.
+2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`) and searched two ways: by meaning in ChromaDB and by exact words with a BM25 keyword index (catches codes, names and numbers that embeddings miss). The two ranked lists are merged with Reciprocal Rank Fusion. A chunk survives the relevance gate if its cosine similarity is at least `MIN_SIMILARITY` **or** it contains at least `MIN_KEYWORD_COVERAGE` of the question's terms. Optionally, Gemini then reorders the survivors and drops irrelevant ones (`RERANK_ENABLED`, works in both modes), and the top `TOP_K` are kept.
 3. **Answer:** the surviving chunks are numbered `[1]…[n]` and passed to Gemini with strict instructions to answer only from them and cite each fact. The response lists every source, flagging which ones the answer actually cited.
 
 ---
@@ -107,7 +108,10 @@ Document-QA-RAG/
 │   └── rag/
 │       ├── vector_store.py        # ChromaDB wrapper
 │       ├── ingestion.py           # Ingestion pipeline
-│       ├── retriever.py           # Search + relevance gate
+│       ├── retriever.py           # Dense / hybrid search + relevance gate
+│       ├── keyword_index.py       # BM25 index + tokenizer
+│       ├── fusion.py              # Reciprocal Rank Fusion
+│       ├── reranker.py            # Optional Gemini reranker
 │       ├── prompts.py             # Grounded prompt + fallback text
 │       └── qa.py                  # QA pipeline + citations
 ├── scripts/
@@ -210,6 +214,10 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `COLLECTION_NAME` | `documents` | ChromaDB collection |
 | `MAX_UPLOAD_MB` | `20` | Upload size limit |
 | `TOP_K` | `5` | Chunks retrieved per question |
+| `RETRIEVAL_MODE` | `hybrid` | `hybrid` (vector + BM25) or `dense` (vector only) |
+| `CANDIDATE_POOL` | `20` | Candidates taken from each search before fusion/rerank |
+| `MIN_KEYWORD_COVERAGE` | `0.5` | Hybrid gate: keep chunks containing this share of the question's terms |
+| `RERANK_ENABLED` | `false` | Gemini reorders candidates (one extra API call per question) |
 | `MIN_SIMILARITY` | `0.6` | Cosine similarity cut-off (0–1). Raise for stricter answers, lower if relevant chunks are being dropped |
 
 > `.env` and `data/` are git-ignored. Never commit real keys.
@@ -343,7 +351,10 @@ When nothing relevant is found:
 | `LLMService` | `services/llm_service.py` | Gemini text generation |
 | `VectorStore` | `rag/vector_store.py` | ChromaDB upsert / search / filter / delete / list |
 | `IngestionPipeline` | `rag/ingestion.py` | Extract → chunk → embed → replace in store |
-| `Retriever` | `rag/retriever.py` | Query embedding, top-k search, similarity gate |
+| `Retriever` | `rag/retriever.py` | Dense or hybrid search, relevance gate, optional rerank |
+| `BM25Index` | `rag/keyword_index.py` | Okapi BM25 over all chunks, kept in memory and rebuilt when the stored chunks change. Handles any script (Hindi, accented text) and keeps codes like `ERR-4012` whole |
+| `reciprocal_rank_fusion` | `rag/fusion.py` | Merges ranked lists: score = Σ 1/(60 + rank) |
+| `LLMReranker` | `rag/reranker.py` | Asks Gemini for a relevance order; keeps original order if the call or parsing fails |
 | `QAPipeline` | `rag/qa.py` | Prompt, generate, detect fallback, map `[n]` citations to sources |
 
 Every service takes its Gemini client as an optional argument, and every API dependency can be overridden, so the whole pipeline runs offline in tests.
@@ -352,7 +363,7 @@ Every service takes its Gemini client as an optional argument, and every API dep
 
 ## Hallucination Safeguards
 
-1. **Relevance gate:** chunks below `MIN_SIMILARITY` never reach the model.
+1. **Relevance gate:** chunks below `MIN_SIMILARITY` (that also lack the question's key terms, in hybrid mode) never reach the model.
 2. **Retrieval fallback:** if no chunk passes, the API returns the fallback answer **without calling the LLM**.
 3. **Grounded prompt:** the model is told to use only the numbered passages, cite them, and reply with an exact fallback sentence otherwise.
 4. **Generation fallback:** an empty reply or the fallback sentence is returned as `grounded: false` with no sources.
@@ -371,7 +382,7 @@ pytest -m integration     # live Gemini tests (needs GEMINI_API_KEY)
 
 | Suite | Covers | Network |
 |---|---|---|
-| `tests/unit` | PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
+| `tests/unit` | BM25, RRF, hybrid retrieval, reranker, PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
 | `tests/api` | Full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
 | `tests/integration` | Real Gemini generation and embedding calls | Yes |
 
@@ -390,7 +401,7 @@ OCR tests are skipped automatically if Tesseract isn't installed. Offline tests 
 - [x] Grounded answers with page citations and fallbacks
 - [x] DOCX, TXT, Markdown loaders
 - [x] OCR fallback for scanned PDFs
-- [ ] Hybrid retrieval (BM25 + dense) and reranking
+- [x] Hybrid retrieval (BM25 + dense) and reranking
 - [ ] RAG evaluation (faithfulness, answer relevance, context precision)
 - [ ] Web UI
 - [ ] Docker

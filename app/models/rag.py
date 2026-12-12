@@ -11,6 +11,7 @@ class RetrievedChunk(BaseModel):
     page_number: int
     text: str
     score: float  # cosine similarity, higher = more relevant
+    keyword_score: float | None = None  # BM25 score (hybrid mode only)
 
 
 class IngestResponse(BaseModel):

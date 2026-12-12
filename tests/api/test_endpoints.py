@@ -165,3 +165,14 @@ def test_case_only_name_conflict_rejected(client, sample_pdf):
     _upload(client, sample_pdf, name="Report.pdf")
     assert _upload(client, sample_pdf, name="report.pdf").status_code == 409
     assert _upload(client, sample_pdf, name="Report.pdf").status_code == 201
+
+
+def test_rerank_setting_adds_llm_call(client, sample_pdf, monkeypatch):
+    _upload(client, sample_pdf)
+    monkeypatch.setattr(settings, "rerank_enabled", True)
+    monkeypatch.setattr(settings, "min_keyword_coverage", 0.0)  # let both pages through
+
+    client.post("/ask", json={"question": "refund within 30 days of purchase"})
+
+    assert len(client.llm.prompts) == 2  # rerank + answer
+    assert "Rank the passages" in client.llm.prompts[0]

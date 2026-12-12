@@ -1,10 +1,12 @@
 """Persistent vector store backed by ChromaDB."""
 
+import threading
 from pathlib import Path
 
 import chromadb
 
 from app.models.document import DocumentChunk
+from app.rag.keyword_index import BM25Index
 from app.models.rag import DocumentInfo, RetrievedChunk
 
 
@@ -16,6 +18,11 @@ class VectorStore:
             name=collection_name,
             metadata={"hnsw:space": "cosine"},
         )
+        # Bumped on every write so caches (e.g. the BM25 index) know to rebuild
+        self.version = 0
+        self._bm25: BM25Index | None = None
+        self._bm25_key: tuple[int, int] | None = None
+        self._bm25_lock = threading.Lock()
 
     def add_chunks(self, chunks: list[DocumentChunk], embeddings: list[list[float]]) -> None:
         if len(chunks) != len(embeddings):
@@ -36,6 +43,50 @@ class VectorStore:
                     for chunk in batch
                 ],
             )
+        self.version += 1
+
+    def keyword_index(self) -> BM25Index:
+        """BM25 index over all chunks, rebuilt only after the store changes.
+
+        The cache key combines this process's write counter with the stored
+        chunk count, so most changes made by another process are noticed too.
+        """
+        with self._bm25_lock:
+            # Read the key BEFORE building: a write during the build triggers a rebuild next time
+            key = (self.version, self.collection.count())
+            if self._bm25 is None or self._bm25_key != key:
+                self._bm25 = BM25Index().build(self.all_chunk_texts())
+                self._bm25_key = key
+            return self._bm25
+
+    def all_chunk_texts(self) -> list[tuple[str, str, str]]:
+        """All stored chunks as (chunk_id, document_name, text), for keyword indexing."""
+        data = self.collection.get(include=["documents", "metadatas"])
+        return [
+            (chunk_id, meta["document_name"], text)
+            for chunk_id, text, meta in zip(data["ids"], data["documents"], data["metadatas"])
+        ]
+
+    def get_chunks(self, chunk_ids: list[str]) -> list[tuple[RetrievedChunk, list[float]]]:
+        """Fetch chunks with their stored embeddings (score left at 0)."""
+        if not chunk_ids:
+            return []
+        data = self.collection.get(ids=chunk_ids, include=["documents", "metadatas", "embeddings"])
+        return [
+            (
+                RetrievedChunk(
+                    chunk_id=chunk_id,
+                    document_name=meta["document_name"],
+                    page_number=int(meta["page_number"]),
+                    text=text,
+                    score=0.0,
+                ),
+                [float(v) for v in embedding],
+            )
+            for chunk_id, text, meta, embedding in zip(
+                data["ids"], data["documents"], data["metadatas"], data["embeddings"]
+            )
+        ]
 
     def search(
         self,
@@ -75,6 +126,7 @@ class VectorStore:
         ids = self.collection.get(where={"document_name": document_name}, include=[])["ids"]
         if ids:
             self.collection.delete(ids=ids)
+            self.version += 1
         return len(ids)
 
     def list_documents(self) -> list[DocumentInfo]:
