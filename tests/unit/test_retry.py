@@ -92,7 +92,7 @@ def test_waits_as_long_as_server_asks():
     waits = []
     func, calls = flaky([Quota(GEMINI_429)])
     assert call_with_retry(func, max_retries=4, base_delay=1.0, sleep=waits.append) == "ok"
-    assert 35.0 <= waits[0] < 36.0
+    assert 35.5 <= waits[0] < 36.7  # 35.6s hint + up to 1s jitter
 
 
 def test_long_server_delay_fails_fast():

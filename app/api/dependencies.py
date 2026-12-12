@@ -31,8 +31,14 @@ def get_embedding_service() -> EmbeddingService:
 
 @lru_cache
 def get_vector_store() -> VectorStore:
-    settings.chroma_dir.mkdir(parents=True, exist_ok=True)
-    return VectorStore(settings.chroma_dir, settings.collection_name)
+    # Qdrant Cloud when configured (required on Vercel), else local files
+    if settings.qdrant_url:
+        return VectorStore(
+            collection_name=settings.collection_name,
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key,
+        )
+    return VectorStore(settings.qdrant_dir, settings.collection_name)
 
 
 def get_ingestion_pipeline(

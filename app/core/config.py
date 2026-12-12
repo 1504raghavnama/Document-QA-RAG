@@ -1,11 +1,16 @@
 """Application settings loaded from environment variables / `.env`."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# Vercel sets VERCEL=1 in its build and runtime environments
+ON_VERCEL = os.environ.get("VERCEL") == "1"
 
 
 class Settings(BaseSettings):
@@ -40,6 +45,10 @@ class Settings(BaseSettings):
 
     # --- OCR (scanned PDFs, needs the Tesseract program installed) ---
     ocr_enabled: bool = Field(default=True, validation_alias="OCR_ENABLED")
+    # auto = Tesseract if installed, else Gemini vision (used on Vercel, which has no Tesseract)
+    ocr_engine: Literal["auto", "tesseract", "gemini"] = Field(default="auto", validation_alias="OCR_ENGINE")
+    # Gemini OCR costs one API call per page, so large scanned files are refused above this
+    ocr_max_gemini_pages: int = Field(default=10, validation_alias="OCR_MAX_GEMINI_PAGES")
     ocr_language: str = Field(default="eng", validation_alias="OCR_LANGUAGE")
     ocr_dpi: int = Field(default=300, validation_alias="OCR_DPI")
     # Pages with fewer text-layer characters than this are OCR'd
@@ -48,9 +57,26 @@ class Settings(BaseSettings):
     tesseract_cmd: str = Field(default="", validation_alias="TESSERACT_CMD")
 
     # --- Storage ---
-    data_dir: Path = Field(default=Path("data"), validation_alias="DATA_DIR")
+    # On Vercel only /tmp is writable
+    data_dir: Path = Field(default_factory=lambda: Path("/tmp/data" if ON_VERCEL else "data"), validation_alias="DATA_DIR")
     collection_name: str = Field(default="documents", validation_alias="COLLECTION_NAME")
-    max_upload_mb: int = Field(default=20, validation_alias="MAX_UPLOAD_MB")
+    # Vercel rejects request bodies over 4.5 MB
+    max_upload_mb: float = Field(default_factory=lambda: 4.0 if ON_VERCEL else 20.0, validation_alias="MAX_UPLOAD_MB")
+
+    # --- Vector database: Qdrant Cloud when QDRANT_URL is set, else local files in DATA_DIR/qdrant ---
+    qdrant_url: str = Field(default="", validation_alias="QDRANT_URL")
+    qdrant_api_key: str = Field(default="", validation_alias="QDRANT_API_KEY")
+
+    # --- Public demo mode ---
+    # Each browser gets a private library (+ shared sample documents). On by default on Vercel.
+    multi_user: bool = Field(default_factory=lambda: ON_VERCEL, validation_alias="MULTI_USER")
+    upload_ttl_hours: float = Field(default=24, validation_alias="UPLOAD_TTL_HOURS")
+    ask_limit_per_hour: int = Field(default=30, validation_alias="ASK_LIMIT_PER_HOUR")
+    upload_limit_per_hour: int = Field(default=5, validation_alias="UPLOAD_LIMIT_PER_HOUR")
+    # Protects the shared Gemini quota across all visitors (per server instance)
+    daily_ask_limit: int = Field(default=300, validation_alias="DAILY_ASK_LIMIT")
+    # Vercel cron sends "Authorization: Bearer <CRON_SECRET>" to the maintenance endpoint
+    cron_secret: str = Field(default="", validation_alias="CRON_SECRET")
 
     # --- Retrieval ---
     top_k: int = Field(default=5, validation_alias="TOP_K")
@@ -77,8 +103,8 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads"
 
     @property
-    def chroma_dir(self) -> Path:
-        return self.data_dir / "chroma"
+    def qdrant_dir(self) -> Path:
+        return self.data_dir / "qdrant"
 
 
 @lru_cache

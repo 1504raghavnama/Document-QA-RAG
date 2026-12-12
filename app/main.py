@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.api.router import api_router
 from app.core.config import settings
 from app.core.exceptions import AppError
+from app.core.session import SessionMiddleware
 
 
 def create_app() -> FastAPI:
@@ -14,6 +15,8 @@ def create_app() -> FastAPI:
         version=settings.app_version,
     )
     application.include_router(api_router)
+    # Gives each browser an anonymous id (private libraries in the public demo)
+    application.add_middleware(SessionMiddleware)
 
     @application.exception_handler(AppError)
     async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:

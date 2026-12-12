@@ -54,9 +54,12 @@ def test_mismatched_lengths_rejected(vector_store):
 
 
 def test_large_batches_are_split(vector_store, fake_embedder, monkeypatch):
-    monkeypatch.setattr(vector_store.client, "get_max_batch_size", lambda: 3)
+    from app.rag import vector_store as vs
+
+    monkeypatch.setattr(vs, "SCROLL_PAGE", 3)  # forces several upsert and scroll pages
     chunks = [make_chunk(f"text {i}", n=i) for i in range(1, 8)]
 
     vector_store.add_chunks(chunks, fake_embedder.embed_documents([c.text for c in chunks]))
 
     assert vector_store.count() == 7
+    assert len(vector_store.all_chunk_texts()) == 7  # scroll pages through all of them

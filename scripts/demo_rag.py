@@ -22,7 +22,8 @@ from app.services.llm_service import LLMService
 
 
 def main(pdf_path: str, question: str) -> None:
-    store = VectorStore(Path(settings.data_dir) / "demo", collection_name="demo")
+    # Separate local index so your real documents are untouched
+    store = VectorStore(Path(settings.data_dir) / "demo-run", collection_name="demo")
     embedder = EmbeddingService()
 
     ingest = IngestionPipeline(DocumentService(), ChunkingService(), embedder, store).ingest(pdf_path)

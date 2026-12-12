@@ -6,7 +6,7 @@ from app.core.exceptions import ExternalServiceError
 
 from app.models.rag import IngestResponse
 from app.rag.overview import add_document_context, build_outline_chunk, document_title
-from app.rag.vector_store import VectorStore
+from app.rag.vector_store import LOCAL_OWNER, VectorStore
 from app.services.chunking_service import ChunkingService
 from app.services.document_service import DocumentService
 from app.services.embedding_service import Embedder
@@ -25,7 +25,13 @@ class IngestionPipeline:
         self.embedder = embedder
         self.vector_store = vector_store
 
-    def ingest(self, file_path: str | Path, document_name: str | None = None) -> IngestResponse:
+    def ingest(
+        self,
+        file_path: str | Path,
+        document_name: str | None = None,
+        owner: str = LOCAL_OWNER,
+    ) -> IngestResponse:
+        """Index a file for `owner` (a visitor's session, "demo" for samples, "local" otherwise)."""
         name = document_name or Path(file_path).name
 
         pages = self.document_service.extract_text(file_path, document_name=name)
@@ -42,8 +48,8 @@ class IngestionPipeline:
             raise ExternalServiceError("Embedding service returned the wrong number of vectors.")
 
         # Re-uploading a document replaces its previous chunks
-        self.vector_store.delete_document(name)
-        self.vector_store.add_chunks(chunks, embeddings)
+        self.vector_store.delete_document(name, owner=owner)
+        self.vector_store.add_chunks(chunks, embeddings, owner=owner)
 
         return IngestResponse(
             document_name=name,

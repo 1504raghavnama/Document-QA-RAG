@@ -186,3 +186,55 @@ def test_docx_merged_cells_and_empty_rows(tmp_path):
     assert text.count("Quarterly Summary") == 1
     assert "Q1 | Q2 | Q3" in text
     assert "|  |" not in text
+
+
+# --- Gemini OCR fallback (servers without Tesseract, e.g. Vercel) ---
+
+class FakeGeminiOCR:
+    def __init__(self):
+        self.calls = 0
+
+    def image_to_text(self, png_bytes):
+        self.calls += 1
+        assert png_bytes.startswith(b"\x89PNG")
+        return "The warranty period is two years."
+
+
+def test_gemini_ocr_used_when_tesseract_missing(scanned_pdf, monkeypatch):
+    ocr = FakeGeminiOCR()
+    loader = PdfLoader(ocr_enabled=True, ocr_engine="auto", gemini_ocr=ocr)
+    monkeypatch.setattr(loader, "_has_ocr", lambda: False)
+
+    pages = loader.load(scanned_pdf, "scanned.pdf")
+
+    assert ocr.calls == 1
+    assert pages[0].ocr is True and "two years" in pages[0].text
+
+
+def test_gemini_ocr_refuses_large_scans(tmp_path, scanned_pdf, monkeypatch):
+    import pymupdf
+
+    from app.core.config import settings
+
+    big = tmp_path / "big.pdf"
+    with pymupdf.open() as out, pymupdf.open(scanned_pdf) as src:
+        for _ in range(3):
+            out.insert_pdf(src)
+        out.save(big)
+    monkeypatch.setattr(settings, "ocr_max_gemini_pages", 2)
+    ocr = FakeGeminiOCR()
+    loader = PdfLoader(ocr_enabled=True, ocr_engine="gemini", gemini_ocr=ocr)
+
+    with pytest.raises(DocumentProcessingError, match="3 scanned pages"):
+        loader.load(big, "big.pdf")
+    assert ocr.calls == 0  # refused before spending any API calls
+
+
+def test_tesseract_engine_never_calls_gemini(scanned_pdf, monkeypatch):
+    ocr = FakeGeminiOCR()
+    loader = PdfLoader(ocr_enabled=True, ocr_engine="tesseract", gemini_ocr=ocr)
+    monkeypatch.setattr(loader, "_has_ocr", lambda: False)
+
+    with pytest.raises(DocumentProcessingError):
+        loader.load(scanned_pdf, "scanned.pdf")
+    assert ocr.calls == 0

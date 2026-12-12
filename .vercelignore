@@ -1,0 +1,12 @@
+# Keep the deployed bundle small: nothing below is needed at runtime
+.venv/
+venv/
+.env
+data/
+tests/
+eval/
+scripts/
+demo_docs/
+.github/
+.pytest_cache/
+**/__pycache__/
