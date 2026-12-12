@@ -20,11 +20,15 @@ class Settings(BaseSettings):
     # Retries for temporary errors (503 overloaded, 429 rate limit); waits 2s, 4s, 8s, 16s
     gemini_max_retries: int = Field(default=4, validation_alias="GEMINI_MAX_RETRIES")
     gemini_retry_base_delay: float = Field(default=2.0, validation_alias="GEMINI_RETRY_BASE_DELAY")
+    # Longest server-requested wait we accept; longer (e.g. daily quota) fails immediately
+    gemini_max_retry_wait: float = Field(default=90.0, validation_alias="GEMINI_MAX_RETRY_WAIT")
 
     # --- Embeddings (Gemini) ---
     embedding_model: str = Field(default="gemini-embedding-001", validation_alias="EMBEDDING_MODEL")
     embedding_dimensions: int = Field(default=768, validation_alias="EMBEDDING_DIMENSIONS")
     embedding_batch_size: int = Field(default=100, validation_alias="EMBEDDING_BATCH_SIZE")
+    # Free tier counts every text as a request (100/min); stay a little under it
+    embedding_texts_per_minute: int = Field(default=90, validation_alias="EMBEDDING_TEXTS_PER_MINUTE")
 
     # --- Chunking (sizes are in characters) ---
     chunk_size: int = Field(default=500, validation_alias="CHUNK_SIZE")

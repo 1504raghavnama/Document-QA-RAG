@@ -70,3 +70,33 @@ def test_llm_service_retries_overload(monkeypatch):
 
     assert LLMService(client=client).generate("hi") == "fine"
     assert client.models.generate_content.call_count == 2
+
+
+GEMINI_429 = ("429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'Please retry in 35.597262043s.', "
+              "'details': [{'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '35s'}]}}")
+
+
+class Quota(Exception):
+    code = 429
+
+
+def test_server_retry_delay_is_parsed():
+    from app.services.retry import server_retry_delay
+
+    assert server_retry_delay(Quota(GEMINI_429)) == pytest.approx(35.597, abs=0.01)
+    assert server_retry_delay(Quota("Please retry in 2.5s.")) == 2.5
+    assert server_retry_delay(Quota("no hint")) is None
+
+
+def test_waits_as_long_as_server_asks():
+    waits = []
+    func, calls = flaky([Quota(GEMINI_429)])
+    assert call_with_retry(func, max_retries=4, base_delay=1.0, sleep=waits.append) == "ok"
+    assert 35.0 <= waits[0] < 36.0
+
+
+def test_long_server_delay_fails_fast():
+    func, calls = flaky([Quota("Please retry in 83411s.")])
+    with pytest.raises(Quota):
+        call_with_retry(func, max_retries=4, base_delay=1.0, sleep=lambda s: pytest.fail("should not wait"))
+    assert calls["n"] == 1

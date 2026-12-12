@@ -215,10 +215,12 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `GEMINI_API_KEY` | *(empty)* | **Required** for `/ask`, `/chat`, uploads |
 | `GEMINI_MODEL` | `gemini-3.7-flash` | Text generation model |
 | `GEMINI_MAX_RETRIES` | `4` | Retries for temporary errors (503 overloaded, 429 rate limit, timeouts) |
-| `GEMINI_RETRY_BASE_DELAY` | `2.0` | First wait in seconds; doubles each retry (2, 4, 8, 16) |
+| `GEMINI_RETRY_BASE_DELAY` | `2.0` | First wait in seconds; doubles each retry (2, 4, 8, 16). If Gemini says "retry in N s", that wait is used instead |
+| `GEMINI_MAX_RETRY_WAIT` | `90` | Longest requested wait accepted; longer (e.g. daily quota reset) fails immediately with the error |
 | `EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
 | `EMBEDDING_DIMENSIONS` | `768` | Vector size (changing it needs a fresh index) |
 | `EMBEDDING_BATCH_SIZE` | `100` | Texts per embedding request |
+| `EMBEDDING_TEXTS_PER_MINUTE` | `90` | Paces embedding under the free tier's 100/min. Large files take longer to index (≈1 min per 90 passages). `0` = no pacing |
 | `CHUNK_SIZE` | `500` | Max characters per chunk |
 | `CHUNK_OVERLAP` | `50` | Characters carried between chunks (`< CHUNK_SIZE`) |
 | `TEXT_PAGE_CHARS` | `3000` | Section size for DOCX/TXT/MD (they have no real pages) |
