@@ -1,9 +1,17 @@
 """Thin wrapper around the Google Gemini API."""
 
 from google import genai
+from google.genai import types
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceError
+
+
+# We never pass tools, so turn off the SDK's automatic function calling
+# (also silences its "AFC" warnings in the console)
+GENERATION_CONFIG = types.GenerateContentConfig(
+    automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+)
 
 
 class LLMService:
@@ -25,6 +33,7 @@ class LLMService:
             response = self.client.models.generate_content(
                 model=self.model,
                 contents=prompt,
+                config=GENERATION_CONFIG,
             )
         except Exception as exc:  # SDK raises several error types
             raise ExternalServiceError(f"LLM request failed: {exc}") from exc

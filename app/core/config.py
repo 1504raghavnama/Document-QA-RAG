@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # --- Retrieval ---
     top_k: int = Field(default=5, validation_alias="TOP_K")
     # Chunks below this cosine similarity are treated as irrelevant
-    min_similarity: float = Field(default=0.5, validation_alias="MIN_SIMILARITY")
+    min_similarity: float = Field(default=0.6, validation_alias="MIN_SIMILARITY")
 
     model_config = SettingsConfigDict(
         env_file=".env",
