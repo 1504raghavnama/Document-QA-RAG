@@ -32,3 +32,5 @@ Thumbs.db
 # Local data
 data/
 chroma/
+# Evaluation reports
+eval/results/
