@@ -9,18 +9,21 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-TOKEN = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+# Split on whitespace and punctuation except "-" and ".", so codes like "err-4012"
+# and "v2.1" stay whole and any script (café, नमस्ते) is kept with its vowel marks
+TOKEN = re.compile(r"[^\s!\"#$%&'()*+,/:;<=>?@\[\\\]^`{|}~“”‘’«»]+")
 
 # Very common words that carry no search signal
 STOPWORDS = frozenset(
-    "a an and are as at be by can do does for from how i in is it of on or that the this "
+    "a an and are as at be by can do does for from how i in is it of on or s that the this "
     "to was what when where which who why will with you your".split()
 )
 
 
 def tokenize(text: str) -> list[str]:
     """Lower-case word tokens; keeps codes like 'err-4012' or '7.3' intact."""
-    return [t for t in TOKEN.findall(text.lower()) if t not in STOPWORDS]
+    tokens = (t.strip("-.") for t in TOKEN.findall(text.lower()))
+    return [t for t in tokens if t and t not in STOPWORDS]
 
 
 @dataclass

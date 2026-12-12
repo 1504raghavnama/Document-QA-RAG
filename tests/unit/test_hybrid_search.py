@@ -123,12 +123,12 @@ def _chunks(n):
 
 
 def test_reranker_applies_model_order_and_drops_omitted():
-    reranked = LLMReranker(FakeLLM("3, 1")).rerank("q", _chunks(3))
+    reranked = LLMReranker(FakeLLM("[3, 1]")).rerank("q", _chunks(3))
     assert [c.chunk_id for c in reranked] == ["c3", "c1"]
 
 
 def test_reranker_ignores_bad_numbers_and_duplicates():
-    reranked = LLMReranker(FakeLLM("Ranking: 2, 9, 2, 1")).rerank("q", _chunks(2))
+    reranked = LLMReranker(FakeLLM("Ranking: [2, 9, 2, 1]")).rerank("q", _chunks(2))
     assert [c.chunk_id for c in reranked] == ["c2", "c1"]
 
 
@@ -161,10 +161,70 @@ def test_retriever_uses_reranker(vector_store, fake_embedder):
     ])
     retriever = Retriever(
         fake_embedder, vector_store, top_k=1, min_similarity=0.3, mode="hybrid",
-        reranker=LLMReranker(FakeLLM("2,1")),
+        reranker=LLMReranker(FakeLLM("[2, 1]")),
     )
 
     hits = retriever.retrieve("refund rules")
 
     assert len(hits) == 1
     assert hits[0].chunk_id in {"doc.pdf-1-1", "doc.pdf-1-2"}
+
+
+def test_reranker_empty_list_means_none_relevant():
+    assert LLMReranker(FakeLLM("[]")).rerank("q", _chunks(3)) == []
+
+
+def test_reranker_ignores_numbered_list_prose():
+    chunks = _chunks(3)
+    # No JSON list -> keep the original order instead of misreading "1." / "2."
+    assert LLMReranker(FakeLLM("1. Passage 3\n2. Passage 1")).rerank("q", chunks) == chunks
+
+
+def test_tokenize_unicode_and_possessives():
+    assert tokenize("The company's café नमस्ते") == ["company", "café", "नमस्ते"]
+
+
+def test_dense_mode_also_reranks(vector_store, fake_embedder):
+    _index(vector_store, fake_embedder, [
+        make_chunk("refund rules part one", n=1),
+        make_chunk("refund rules part two", n=2),
+    ])
+    llm = FakeLLM("[2, 1]")
+    retriever = Retriever(fake_embedder, vector_store, top_k=1, min_similarity=0.3, mode="dense",
+                          reranker=LLMReranker(llm))
+
+    hits = retriever.retrieve("refund rules")
+
+    assert len(llm.prompts) == 1
+    assert hits[0].chunk_id == "doc.pdf-1-2"
+
+
+def test_deletion_by_another_store_does_not_crash(tmp_path, fake_embedder):
+    from app.rag.vector_store import VectorStore
+
+    first = VectorStore(tmp_path / "db", "shared")
+    chunks = [make_chunk("zeta-99 code explained", n=1), make_chunk("other topic", name="b.pdf")]
+    first.add_chunks(chunks, fake_embedder.embed_documents([c.text for c in chunks]))
+    retriever = Retriever(fake_embedder, first, top_k=3, min_similarity=0.9, mode="hybrid")
+    retriever.retrieve("zeta-99")  # warm the BM25 cache
+
+    VectorStore(tmp_path / "db", "shared").delete_document("doc.pdf")  # e.g. another worker
+
+    assert retriever.retrieve("zeta-99") == []
+
+
+def test_bm25_cache_rebuilds_if_write_lands_during_build(vector_store, fake_embedder, monkeypatch):
+    first = make_chunk("alpha", n=1)
+    vector_store.add_chunks([first], fake_embedder.embed_documents([first.text]))
+
+    original = vector_store.all_chunk_texts
+    def all_texts_with_concurrent_write():
+        data = original()
+        monkeypatch.setattr(vector_store, "all_chunk_texts", original)
+        late = make_chunk("beta", n=2)
+        vector_store.add_chunks([late], fake_embedder.embed_documents([late.text]))
+        return data
+    monkeypatch.setattr(vector_store, "all_chunk_texts", all_texts_with_concurrent_write)
+
+    vector_store.keyword_index()  # built from stale data
+    assert len(vector_store.keyword_index().docs) == 2  # noticed and rebuilt

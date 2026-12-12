@@ -1,5 +1,6 @@
 """Persistent vector store backed by ChromaDB."""
 
+import threading
 from pathlib import Path
 
 import chromadb
@@ -20,7 +21,8 @@ class VectorStore:
         # Bumped on every write so caches (e.g. the BM25 index) know to rebuild
         self.version = 0
         self._bm25: BM25Index | None = None
-        self._bm25_version = -1
+        self._bm25_key: tuple[int, int] | None = None
+        self._bm25_lock = threading.Lock()
 
     def add_chunks(self, chunks: list[DocumentChunk], embeddings: list[list[float]]) -> None:
         if len(chunks) != len(embeddings):
@@ -44,11 +46,18 @@ class VectorStore:
         self.version += 1
 
     def keyword_index(self) -> BM25Index:
-        """BM25 index over all chunks, rebuilt only after the store changes."""
-        if self._bm25 is None or self._bm25_version != self.version:
-            self._bm25 = BM25Index().build(self.all_chunk_texts())
-            self._bm25_version = self.version
-        return self._bm25
+        """BM25 index over all chunks, rebuilt only after the store changes.
+
+        The cache key combines this process's write counter with the stored
+        chunk count, so most changes made by another process are noticed too.
+        """
+        with self._bm25_lock:
+            # Read the key BEFORE building: a write during the build triggers a rebuild next time
+            key = (self.version, self.collection.count())
+            if self._bm25 is None or self._bm25_key != key:
+                self._bm25 = BM25Index().build(self.all_chunk_texts())
+                self._bm25_key = key
+            return self._bm25
 
     def all_chunk_texts(self) -> list[tuple[str, str, str]]:
         """All stored chunks as (chunk_id, document_name, text), for keyword indexing."""
