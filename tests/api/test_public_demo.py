@@ -23,6 +23,7 @@ def demo(tmp_path, monkeypatch, vector_store):
     monkeypatch.setattr(settings, "min_similarity", 0.2)
     monkeypatch.setattr(settings, "multi_user", True)
     monkeypatch.setattr(settings, "cron_secret", "s3cret")
+    monkeypatch.setattr(settings, "auto_seed_samples", False)
     limiter.reset()
 
     embedder, llm = FakeEmbedder(), FakeLLM()
@@ -201,3 +202,30 @@ def test_oversized_document_refused_before_embedding(demo, tmp_path, monkeypatch
 def test_secure_cookie_behind_https_proxy(demo):
     response = demo.browser().get("/health", headers={"x-forwarded-proto": "https"})
     assert "secure" in response.headers["set-cookie"].lower()
+
+
+def test_bundled_samples_seeded_once(demo, monkeypatch):
+    from app.rag.samples import reset_seed_state
+
+    monkeypatch.setattr(settings, "auto_seed_samples", True)
+    reset_seed_state()
+    try:
+        first = _names(demo.browser())
+        assert first and all(first.values())  # all shared samples
+        calls = demo.embedder_.calls
+        _names(demo.browser())
+        assert demo.embedder_.calls == calls  # not indexed again
+    finally:
+        reset_seed_state()
+
+
+def test_no_seeding_when_samples_exist(demo, sample_pdf, monkeypatch):
+    from app.rag.samples import reset_seed_state
+
+    monkeypatch.setattr(settings, "auto_seed_samples", True)
+    reset_seed_state()
+    try:
+        demo.add_sample(sample_pdf, "mine.pdf")
+        assert _names(demo.browser()) == {"mine.pdf": True}
+    finally:
+        reset_seed_state()
