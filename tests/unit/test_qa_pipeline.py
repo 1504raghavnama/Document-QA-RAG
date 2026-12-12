@@ -9,8 +9,9 @@ class StubRetriever:
         self.chunks = chunks
         self.calls = []
 
-    def retrieve(self, question, top_k=None, document_name=None):
+    def retrieve(self, question, top_k=None, document_name=None, owners=None):
         self.calls.append((question, top_k, document_name))
+        self.owners = owners
         return self.chunks
 
 
@@ -52,8 +53,9 @@ def test_empty_model_reply_falls_back():
 
 def test_options_are_passed_to_retriever():
     retriever = StubRetriever([])
-    QAPipeline(retriever, FakeLLM()).ask("q", top_k=3, document_name="p.pdf")
+    QAPipeline(retriever, FakeLLM()).ask("q", top_k=3, document_name="p.pdf", owners=["me", "demo"])
     assert retriever.calls == [("q", 3, "p.pdf")]
+    assert retriever.owners == ["me", "demo"]
 
 
 def test_prompt_contains_numbered_context_and_rules():

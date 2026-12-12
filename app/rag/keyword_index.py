@@ -38,10 +38,11 @@ def tokenize(text: str) -> list[str]:
 
 @dataclass
 class _Doc:
-    chunk_id: str
+    chunk_id: str  # the store's unique key for the chunk
     document_name: str
     term_counts: Counter
     length: int
+    owner: str = ""
 
 
 class BM25Index:
@@ -54,20 +55,29 @@ class BM25Index:
         self.doc_freq: Counter = Counter()
         self.avg_length = 0.0
 
-    def build(self, chunks: list[tuple[str, str, str]]) -> "BM25Index":
-        """chunks: (chunk_id, document_name, text) tuples."""
+    def build(self, chunks: list[tuple]) -> "BM25Index":
+        """chunks: (key, document_name, text) or (key, document_name, text, owner) tuples."""
         self.docs = []
         self.doc_freq = Counter()
-        for chunk_id, document_name, text in chunks:
+        for chunk_id, document_name, text, *rest in chunks:
             tokens = tokenize(text)
             counts = Counter(tokens)
-            self.docs.append(_Doc(chunk_id, document_name, counts, len(tokens)))
+            self.docs.append(_Doc(chunk_id, document_name, counts, len(tokens), rest[0] if rest else ""))
             self.doc_freq.update(counts.keys())
         self.avg_length = sum(d.length for d in self.docs) / len(self.docs) if self.docs else 0.0
         return self
 
-    def search(self, query: str, top_n: int, document_name: str | None = None) -> list[tuple[str, float]]:
-        """Return (chunk_id, bm25_score) pairs with score > 0, best first."""
+    def search(
+        self,
+        query: str,
+        top_n: int,
+        document_name: str | None = None,
+        owners: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
+        """Return (key, bm25_score) pairs with score > 0, best first.
+
+        `owners` limits results to chunks those owners may see (their uploads + samples).
+        """
         terms = set(tokenize(query))
         if not terms or not self.docs:
             return []
@@ -76,6 +86,8 @@ class BM25Index:
         scored = []
         for doc in self.docs:
             if document_name and doc.document_name != document_name:
+                continue
+            if owners is not None and doc.owner not in owners:
                 continue
             score = 0.0
             for term in terms:

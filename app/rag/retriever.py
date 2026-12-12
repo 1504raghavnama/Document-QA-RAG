@@ -46,7 +46,9 @@ class Retriever:
         question: str,
         top_k: int | None = None,
         document_name: str | None = None,
+        owners: list[str] | None = None,
     ) -> list[RetrievedChunk]:
+        """`owners` restricts results to documents those owners may see (None = everything)."""
         k = top_k or self.top_k
         query_embedding = self.embedder.embed_query(question)
 
@@ -54,11 +56,11 @@ class Retriever:
         pool = max(k, self.candidate_pool) if (self.reranker or self.mode == "hybrid") else k
 
         if self.mode == "dense":
-            hits = self.vector_store.search(query_embedding, top_k=pool, document_name=document_name)
+            hits = self.vector_store.search(query_embedding, top_k=pool, document_name=document_name, owners=owners)
             # Relevance gate: weak matches are a main source of hallucinated answers
             candidates = [hit for hit in hits if hit.score >= self.min_similarity]
         else:
-            candidates = self._hybrid_candidates(question, query_embedding, pool, document_name)
+            candidates = self._hybrid_candidates(question, query_embedding, pool, document_name, owners)
 
         if self.reranker:
             candidates = self.reranker.rerank(question, candidates)
@@ -66,9 +68,9 @@ class Retriever:
         # Overview questions ("name of the unit", "topics", "summary") can't be answered
         # from a few similar chunks: put the document outline(s) first, skipping the similarity gate
         if is_overview_question(question):
-            outlines = self.vector_store.get_outlines(document_name)
-            outline_ids = {o.chunk_id for o in outlines}
-            rest = [c for c in candidates if c.chunk_id not in outline_ids]
+            outlines = self.vector_store.get_outlines(document_name, owners=owners)
+            outline_keys = {o.key for o in outlines}
+            rest = [c for c in candidates if c.key not in outline_keys]
             # Outlines are added on top of the k normal chunks, not instead of them
             return outlines + rest[:k]
         return candidates[:k]
@@ -79,21 +81,25 @@ class Retriever:
         query_embedding: list[float],
         pool: int,
         document_name: str | None,
+        owners: list[str] | None = None,
     ) -> list[RetrievedChunk]:
-        dense_hits = self.vector_store.search(query_embedding, top_k=pool, document_name=document_name)
-        keyword_hits = self.vector_store.keyword_index().search(question, top_n=pool, document_name=document_name)
+        dense_hits = self.vector_store.search(query_embedding, top_k=pool, document_name=document_name, owners=owners)
+        keyword_hits = self.vector_store.keyword_index().search(
+            question, top_n=pool, document_name=document_name, owners=owners
+        )
 
-        by_id = {hit.chunk_id: hit for hit in dense_hits}
+        # Results are matched by the store's unique key (chunk ids repeat across visitors)
+        by_id = {hit.key: hit for hit in dense_hits}
         keyword_scores = dict(keyword_hits)
 
         # Keyword-only hits need their text and a cosine score from the store
-        missing = [chunk_id for chunk_id, _ in keyword_hits if chunk_id not in by_id]
+        missing = [key for key, _ in keyword_hits if key not in by_id]
         for chunk, embedding in self.vector_store.get_chunks(missing):
-            by_id[chunk.chunk_id] = chunk.model_copy(update={"score": round(_cosine(query_embedding, embedding), 4)})
+            by_id[chunk.key] = chunk.model_copy(update={"score": round(_cosine(query_embedding, embedding), 4)})
 
         fused = reciprocal_rank_fusion([
-            [hit.chunk_id for hit in dense_hits],
-            [chunk_id for chunk_id, _ in keyword_hits],
+            [hit.key for hit in dense_hits],
+            [key for key, _ in keyword_hits],
         ])
 
         results = []

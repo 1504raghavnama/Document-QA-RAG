@@ -76,7 +76,7 @@ def main() -> None:
     # Fresh, separate index for evaluation
     eval_dir = Path(settings.data_dir) / "eval"
     shutil.rmtree(eval_dir, ignore_errors=True)
-    store = VectorStore(eval_dir, collection_name="eval")
+    store = VectorStore(eval_dir, collection_name="eval")  # local Qdrant files, separate from your index
     embedder, llm = EmbeddingService(), LLMService()
 
     documents = index_corpus(args.corpus, IngestionPipeline(DocumentService(), ChunkingService(), embedder, store))

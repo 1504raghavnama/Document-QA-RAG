@@ -24,8 +24,14 @@ class QAPipeline:
         self.retriever = retriever
         self.llm = llm
 
-    def ask(self, question: str, top_k: int | None = None, document_name: str | None = None) -> AskResponse:
-        chunks = self.retriever.retrieve(question, top_k=top_k, document_name=document_name)
+    def ask(
+        self,
+        question: str,
+        top_k: int | None = None,
+        document_name: str | None = None,
+        owners: list[str] | None = None,
+    ) -> AskResponse:
+        chunks = self.retriever.retrieve(question, top_k=top_k, document_name=document_name, owners=owners)
         return self.answer_from_chunks(question, chunks)
 
     def answer_from_chunks(self, question: str, chunks: list[RetrievedChunk]) -> AskResponse:

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class RetrievedChunk(BaseModel):
     """A stored chunk returned by vector search."""
 
+    key: str = ""  # store's unique id (chunk ids repeat across visitors' copies of a file)
     chunk_id: str
     document_name: str
     page_number: int
@@ -26,6 +27,7 @@ class IngestResponse(BaseModel):
 class DocumentInfo(BaseModel):
     document_name: str
     chunks: int
+    shared: bool = False  # True for the preloaded sample documents (read-only)
 
 
 class AskRequest(BaseModel):

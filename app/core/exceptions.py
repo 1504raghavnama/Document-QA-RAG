@@ -17,6 +17,12 @@ class DocumentNotFoundError(AppError):
     status_code = 404
 
 
+class ConfigurationError(AppError):
+    """The server is set up wrongly (missing setting, mismatched index)."""
+
+    status_code = 500
+
+
 class ExternalServiceError(AppError):
     """Gemini (LLM or embeddings) call failed."""
 

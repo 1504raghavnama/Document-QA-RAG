@@ -1,8 +1,27 @@
 [project]
 name = "document-qa-rag"
-version = "0.1.0"
+version = "0.3.0"
 description = "Document Question Answering Assistant built with Retrieval-Augmented Generation (RAG)."
 requires-python = ">=3.10"
+# Vercel installs these when it deploys (requirements.txt lists the same packages for pip)
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn[standard]>=0.52",
+    "pydantic>=2.13",
+    "pydantic-settings>=2.15",
+    "python-dotenv>=1.2",
+    "python-multipart>=0.0.20",
+    "google-genai>=3.9",
+    "PyMuPDF>=1.26,<2",  # 2.x adds ~150 MB of layout/ONNX extras (Vercel bundle limit)
+    "qdrant-client>=1.15",
+    "python-docx>=1.2",
+    "pytesseract>=0.3.13",
+    "Pillow>=11",
+]
+
+[tool.vercel]
+# The FastAPI instance Vercel serves
+entrypoint = "app.main:app"
 
 [tool.pytest.ini_options]
 # Lets tests import the `app` package without installing it

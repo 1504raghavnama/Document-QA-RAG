@@ -194,10 +194,12 @@ def test_dense_mode_also_reranks(vector_store, fake_embedder):
     retriever = Retriever(fake_embedder, vector_store, top_k=1, min_similarity=0.3, mode="dense",
                           reranker=LLMReranker(llm))
 
+    # The reranker reply "[2, 1]" means: second candidate first
+    candidates = vector_store.search(fake_embedder.embed_query("refund rules"), top_k=20)
     hits = retriever.retrieve("refund rules")
 
     assert len(llm.prompts) == 1
-    assert hits[0].chunk_id == "doc.pdf-1-2"
+    assert hits[0].chunk_id == candidates[1].chunk_id
 
 
 def test_deletion_by_another_store_does_not_crash(tmp_path, fake_embedder):
@@ -209,7 +211,8 @@ def test_deletion_by_another_store_does_not_crash(tmp_path, fake_embedder):
     retriever = Retriever(fake_embedder, first, top_k=3, min_similarity=0.9, mode="hybrid")
     retriever.retrieve("zeta-99")  # warm the BM25 cache
 
-    VectorStore(tmp_path / "db", "shared").delete_document("doc.pdf")  # e.g. another worker
+    # A second store object on the same database (like another server instance)
+    VectorStore(client=first.client, collection_name="shared").delete_document("doc.pdf")
 
     assert retriever.retrieve("zeta-99") == []
 

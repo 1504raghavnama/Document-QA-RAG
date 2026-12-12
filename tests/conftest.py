@@ -54,6 +54,18 @@ class FakeLLM:
         return self.reply
 
 
+@pytest.fixture(autouse=True)
+def offline_settings(request, monkeypatch):
+    """Offline tests never touch real Gemini, Qdrant Cloud or demo mode, whatever .env says."""
+    if request.node.get_closest_marker("integration"):
+        return
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "qdrant_url", "")
+    monkeypatch.setattr(settings, "multi_user", False)
+
+
 @pytest.fixture
 def sample_pdf() -> Path:
     return FIXTURES_DIR / "sample.pdf"
@@ -76,8 +88,10 @@ def fake_llm() -> FakeLLM:
 
 @pytest.fixture
 def vector_store(tmp_path) -> VectorStore:
-    # Unique collection per test keeps Chroma state isolated
-    return VectorStore(tmp_path / "chroma", collection_name=f"test_{tmp_path.name}")
+    # A fresh on-disk Qdrant per test keeps state isolated
+    store = VectorStore(tmp_path / "qdrant", collection_name="test")
+    yield store
+    store.client.close()
 
 
 def make_chunk(text: str, name: str = "doc.pdf", page: int = 1, n: int = 1) -> DocumentChunk:

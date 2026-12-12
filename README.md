@@ -20,6 +20,7 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 - [Core Components](#core-components)
 - [Hallucination Safeguards](#hallucination-safeguards)
 - [Evaluation](#evaluation)
+- [Deploy to Vercel](#deploy-to-vercel)
 - [Testing](#testing)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
@@ -35,7 +36,10 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 | OCR fallback for scanned PDF pages (Tesseract) | ✅ |
 | Word-aligned chunking with configurable size & overlap | ✅ |
 | Gemini embeddings (`gemini-embedding-001`) | ✅ |
-| Persistent vector store (ChromaDB, cosine similarity) | ✅ |
+| Vector store: Qdrant (local files for development, Qdrant Cloud when deployed) | ✅ |
+| Overview questions ("what topics does this cover?", "name of this unit") via a per-document outline | ✅ |
+| Public demo mode: private library per browser, shared sample documents, rate limits, auto-cleanup | ✅ |
+| One-click deploy to Vercel (+ daily maintenance cron) and GitHub Actions CI | ✅ |
 | Relevance-gated retrieval (top-k + similarity threshold) | ✅ |
 | Hybrid retrieval: vector + BM25 keyword search, fused with RRF | ✅ |
 | Optional Gemini reranking of candidates | ✅ |
@@ -58,7 +62,7 @@ flowchart LR
         A[POST /documents] --> B[DocumentService<br/>loader by file type<br/>+ OCR fallback]
         B --> C[ChunkingService<br/>pages → chunks]
         C --> D[EmbeddingService<br/>Gemini embeddings]
-        D --> E[(ChromaDB)]
+        D --> E[(Qdrant)]
     end
     subgraph Question answering
         Q[POST /ask] --> R[Retriever<br/>vector + BM25 search<br/>RRF fusion + relevance gate<br/>optional rerank]
@@ -70,8 +74,8 @@ flowchart LR
     end
 ```
 
-1. **Ingest:** the uploaded file is turned into pages by a format-specific loader (scanned PDF pages go through OCR), each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in ChromaDB with their document name and page number. Re-uploading a file replaces its old chunks.
-2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`) and searched two ways: by meaning in ChromaDB and by exact words with a BM25 keyword index (catches codes, names and numbers that embeddings miss). The two ranked lists are merged with Reciprocal Rank Fusion. A chunk survives the relevance gate if its cosine similarity is at least `MIN_SIMILARITY` **or** it contains at least `MIN_KEYWORD_COVERAGE` of the question's terms. Optionally, Gemini then reorders the survivors and drops irrelevant ones (`RERANK_ENABLED`, works in both modes), and the top `TOP_K` are kept.
+1. **Ingest:** the uploaded file is turned into pages by a format-specific loader (scanned PDF pages go through OCR), each page into overlapping chunks. Chunks are embedded with Gemini (`RETRIEVAL_DOCUMENT` task type) and stored in Qdrant with their document name, page number and owner (see [public demo mode](#public-demo-mode)). Each chunk also carries a "document title > page heading" label, and one outline chunk per document lists its title and page headings, so overview questions ("what topics does this unit cover?") can be answered. Re-uploading a file replaces its old chunks.
+2. **Retrieve:** the question is embedded (`RETRIEVAL_QUERY`) and searched two ways: by meaning in Qdrant and by exact words with a BM25 keyword index (catches codes, names and numbers that embeddings miss). The two ranked lists are merged with Reciprocal Rank Fusion. A chunk survives the relevance gate if its cosine similarity is at least `MIN_SIMILARITY` **or** it contains at least `MIN_KEYWORD_COVERAGE` of the question's terms. Optionally, Gemini then reorders the survivors and drops irrelevant ones (`RERANK_ENABLED`, works in both modes), and the top `TOP_K` are kept.
 3. **Answer:** the surviving chunks are numbered `[1]…[n]` and passed to Gemini with strict instructions to answer only from them and cite each fact. The response lists every source, flagging which ones the answer actually cited.
 
 ---
@@ -112,7 +116,8 @@ Document-QA-RAG/
 │   │   ├── embedding_service.py   # Gemini embeddings
 │   │   └── llm_service.py         # Gemini text generation
 │   └── rag/
-│       ├── vector_store.py        # ChromaDB wrapper
+│       ├── vector_store.py        # Qdrant wrapper (local or cloud), owner filters
+│       ├── overview.py            # Titles, page headings, outline chunk, overview-question detection
 │       ├── ingestion.py           # Ingestion pipeline
 │       ├── retriever.py           # Dense / hybrid search + relevance gate
 │       ├── keyword_index.py       # BM25 index + tokenizer
@@ -138,7 +143,10 @@ Document-QA-RAG/
 │   ├── unit/                      # Services and RAG components
 │   ├── api/                       # Endpoint tests
 │   └── integration/               # Live Gemini tests (opt-in)
-├── data/                          # Runtime: uploads + ChromaDB (git-ignored)
+├── demo/questions.json            # Example questions shown as buttons in the web UI
+├── vercel.json                    # Vercel cron (daily maintenance)
+├── .github/workflows/tests.yml    # CI: runs the test suite on every push / PR
+├── data/                          # Runtime: uploads + local Qdrant (git-ignored)
 ├── .env.example
 ├── pyproject.toml
 ├── requirements.txt
@@ -158,7 +166,8 @@ Document-QA-RAG/
 | File parsing | PyMuPDF (PDF), python-docx (Word) |
 | OCR | Tesseract via pytesseract |
 | Embeddings & LLM | Google Gemini (`google-genai` SDK) |
-| Vector store | ChromaDB (persistent, cosine) |
+| Vector store | Qdrant (embedded local mode, or Qdrant Cloud), cosine |
+| Hosting | Vercel (Fluid compute) + GitHub Actions CI |
 | Testing | pytest, FastAPI `TestClient` |
 
 ---
@@ -229,9 +238,21 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `OCR_DPI` | `300` | Render resolution for OCR |
 | `OCR_MIN_CHARS` | `10` | Pages with less text than this are OCR'd |
 | `TESSERACT_CMD` | *(empty)* | Path to `tesseract` if not on `PATH` |
-| `DATA_DIR` | `data` | Holds `uploads/` and `chroma/` |
-| `COLLECTION_NAME` | `documents` | ChromaDB collection |
-| `MAX_UPLOAD_MB` | `20` | Upload size limit |
+| `OCR_ENGINE` | `auto` | `auto` = Tesseract if installed, else Gemini vision (used on Vercel); or force `tesseract` / `gemini` |
+| `OCR_MAX_GEMINI_PAGES` | `10` | Gemini OCR costs one API call per page; larger scanned files are refused with a clear message |
+| `DATA_DIR` | `data` (`/tmp/data` on Vercel) | Holds `uploads/` and the local `qdrant/` index |
+| `COLLECTION_NAME` | `documents` | Qdrant collection |
+| `QDRANT_URL` | *(empty)* | Qdrant Cloud cluster URL. Empty = local files in `DATA_DIR/qdrant` |
+| `QDRANT_API_KEY` | *(empty)* | Qdrant Cloud API key |
+| `MAX_UPLOAD_MB` | `20` (`4` on Vercel) | Upload size limit (Vercel rejects bodies over 4.5 MB) |
+| `MULTI_USER` | `false` (`true` on Vercel or when `QDRANT_URL` is set) | [Public demo mode](#public-demo-mode) |
+| `UPLOAD_TTL_HOURS` | `24` | Demo mode: visitor uploads are deleted after this |
+| `ASK_LIMIT_PER_HOUR` | `30` | Demo mode: questions per visitor per hour |
+| `UPLOAD_LIMIT_PER_HOUR` | `5` | Demo mode: uploads per visitor per hour |
+| `DAILY_ASK_LIMIT` | `300` | Demo mode: questions per day across all visitors (protects your Gemini quota) |
+| `DAILY_UPLOAD_LIMIT` | `50` | Demo mode: uploads per day across all visitors |
+| `MAX_CHUNKS_PER_UPLOAD` | `300` | Demo mode: larger documents are refused before any embedding calls are made |
+| `CRON_SECRET` | *(empty)* | Protects `/internal/maintenance`; Vercel's cron sends it automatically |
 | `TOP_K` | `5` | Chunks retrieved per question |
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (vector + BM25) or `dense` (vector only) |
 | `CANDIDATE_POOL` | `20` | Candidates taken from each search before fusion/rerank |
@@ -240,7 +261,18 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `MIN_SIMILARITY` | `0.6` | Cosine similarity cut-off (0–1). Raise for stricter answers, lower if relevant chunks are being dropped |
 
 > `.env` and `data/` are git-ignored. Never commit real keys.
-> If you change `EMBEDDING_MODEL` or `EMBEDDING_DIMENSIONS`, delete `data/chroma` and re-upload your documents.
+> If you change `EMBEDDING_MODEL` or `EMBEDDING_DIMENSIONS`, delete `data/qdrant` (or the Qdrant Cloud collection) and re-upload your documents.
+
+### Public demo mode
+
+With `MULTI_USER=true` (automatic on Vercel, and whenever `QDRANT_URL` is set, so a shared cloud index is never served as one open library):
+
+- Each browser gets an anonymous session cookie. Uploads belong to that session: **visitors never see each other's documents**, and the same file name can be used by different visitors.
+- **Sample documents** indexed with `scripts/index_demo.py` are visible to everyone, marked "Sample", and can't be deleted from the site.
+- Uploads are not stored as files, only as indexed passages, and are deleted after `UPLOAD_TTL_HOURS` by the daily maintenance job.
+- Rate limits per browser **and** per IP (clearing cookies doesn't reset them), plus daily caps for everyone, protect the shared Gemini quota. Requests blocked by a personal limit don't count towards the shared caps. Uploads over `MAX_CHUNKS_PER_UPLOAD` passages are refused before any paid embedding calls. `POST /chat` (raw LLM access) is switched off.
+
+Rate limits are kept in memory per server instance: enough to stop casual abuse. Also set a **budget cap on your Gemini billing** as the real backstop.
 
 ---
 
@@ -348,6 +380,16 @@ When nothing relevant is found:
 { "prompt": "Explain RAG in one line." }
 ```
 
+Not available in public demo mode (returns `404`).
+
+### `GET /config`
+
+Settings the web page uses: `multi_user`, `max_upload_mb`, `upload_ttl_hours` and `example_questions` (from `demo/questions.json`).
+
+### `GET /internal/maintenance`
+
+Run daily by Vercel cron (`vercel.json`). Needs `Authorization: Bearer <CRON_SECRET>`, otherwise `404`. Deletes expired visitor uploads and keeps a free Qdrant Cloud cluster active (free clusters are suspended after a week without requests).
+
 ### Error responses
 
 | Status | When |
@@ -355,9 +397,10 @@ When nothing relevant is found:
 | `400` | Missing file name |
 | `404` | Deleting an unknown document |
 | `409` | A document with the same name in different letter case exists |
+| `429` | Demo mode rate limit reached (`Retry-After` header says when to retry) |
 | `413` | File larger than `MAX_UPLOAD_MB` |
 | `415` | Unsupported file type |
-| `422` | Invalid request body, or a file with no extractable text |
+| `422` | Invalid request body, a file with no extractable text, or a scanned PDF over the Gemini OCR page limit |
 | `502` | Gemini call failed after retries, or `GEMINI_API_KEY` is missing (bad key, quota, network) |
 
 ---
@@ -373,7 +416,10 @@ When nothing relevant is found:
 | `ChunkingService` | `services/chunking_service.py` | Word-aligned overlapping chunks, never across pages. IDs: `<doc>-<page>-<n>` |
 | `EmbeddingService` | `services/embedding_service.py` | Batched Gemini embeddings, separate task types for documents and queries |
 | `LLMService` | `services/llm_service.py` | Gemini text generation |
-| `VectorStore` | `rag/vector_store.py` | ChromaDB upsert / search / filter / delete / list |
+| `VectorStore` | `rag/vector_store.py` | Qdrant upsert / search / owner + document filters / delete / expiry cleanup / list |
+| `overview` | `rag/overview.py` | Document titles and page headings for each chunk, one outline chunk per document, routing of overview questions |
+| `SessionMiddleware`, rate limits | `core/session.py`, `core/rate_limit.py` | Anonymous per-browser ids and sliding-window limits for the public demo |
+| `GeminiOCR` | `services/ocr.py` | Reads scanned pages with Gemini vision where Tesseract isn't available |
 | `IngestionPipeline` | `rag/ingestion.py` | Extract → chunk → embed → replace in store |
 | `Retriever` | `rag/retriever.py` | Dense or hybrid search, relevance gate, optional rerank |
 | `BM25Index` | `rag/keyword_index.py` | Okapi BM25 over all chunks, kept in memory and rebuilt when the stored chunks change. Handles any script (Hindi, accented text) and keeps codes like `ERR-4012` whole |
@@ -441,6 +487,56 @@ Temporary Gemini errors (e.g. `503 UNAVAILABLE`, "model is experiencing high dem
 
 ---
 
+## Deploy to Vercel
+
+The app runs on Vercel as one Python function. Vercel functions don't share a disk, so the index lives in **Qdrant Cloud**, and scanned pages are read with **Gemini vision** (Vercel has no Tesseract). Big documents are best indexed from your own computer as samples (step 5).
+
+**1. Qdrant Cloud (free)**
+1. Sign up at [cloud.qdrant.io](https://cloud.qdrant.io) and create a **Free** cluster.
+2. Copy the cluster URL (`https://…cloud.qdrant.io`) and create an API key.
+
+**2. Gemini key**
+Create a key at [Google AI Studio](https://aistudio.google.com). For a public demo, enable billing with a **budget cap**: the free tier's daily request limit is used up after a few visitors.
+
+**3. Import the project on Vercel**
+1. Sign in to [vercel.com](https://vercel.com) with GitHub, then **Add New → Project** and import this repository. Vercel detects FastAPI from `pyproject.toml` (`[tool.vercel] entrypoint = "app.main:app"`); no build settings needed.
+2. Add these **Environment Variables** before deploying:
+
+| Name | Value |
+|---|---|
+| `GEMINI_API_KEY` | your Gemini key |
+| `GEMINI_MODEL` | the model you use locally |
+| `QDRANT_URL` | your cluster URL |
+| `QDRANT_API_KEY` | your Qdrant key |
+| `CRON_SECRET` | any long random string (e.g. from a password generator) |
+| `MULTI_USER` | `true` (also on by default on Vercel; setting it makes sure) |
+
+3. Click **Deploy**. The 4 MB upload limit and `/tmp` storage switch on automatically (`VERCEL=1`). If `QDRANT_URL` is missing, the app answers with a clear error instead of silently losing uploads.
+
+**4. Daily maintenance**
+`vercel.json` schedules `/internal/maintenance` once a day. It removes visitor uploads older than 24 h and keeps the free Qdrant cluster from being suspended for inactivity.
+
+**5. Add your sample documents (from your computer)**
+Put the files in a `demo_docs/` folder (git-ignored), add `QDRANT_URL` and `QDRANT_API_KEY` to your local `.env`, then:
+
+```powershell
+python -m scripts.index_demo demo_docs            # index (or re-index) every file
+python -m scripts.index_demo --list               # check what's live
+python -m scripts.index_demo demo_docs --replace  # also remove samples no longer in the folder
+```
+
+This uses your local Tesseract and has no time limit, so 100+ page scanned PDFs are fine.
+
+With `QDRANT_URL` in your local `.env`, running the app locally also connects to the live index, in demo mode (your browser gets its own private library, like any visitor). Remove those two lines from `.env` to go back to a purely local index. The local index (`data/qdrant`) can only be opened by one program at a time, so stop the app before running scripts against it. Edit `demo/questions.json` to change the example-question buttons.
+
+> **Before publishing**, remove phone numbers, addresses and other private details from sample documents: everyone with the link can read their contents.
+
+**Local development is unchanged:** without `QDRANT_URL`, the app uses local Qdrant files in `data/qdrant`; without `MULTI_USER`, there is one shared library and no rate limits.
+
+> Upgrading from an earlier version? The index moved from ChromaDB to Qdrant, so re-upload your documents once.
+
+---
+
 ## Testing
 
 ```bash
@@ -452,7 +548,7 @@ pytest -m integration     # live Gemini tests (needs GEMINI_API_KEY)
 | Suite | Covers | Network |
 |---|---|---|
 | `tests/unit` | Eval metrics/judge/runner, BM25, RRF, hybrid retrieval, reranker, PDF/DOCX/TXT/MD loaders, OCR, extraction, chunking, embeddings (mocked), vector store, retriever, prompts, QA fallbacks, ingestion | No |
-| `tests/api` | Full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
+| `tests/api` | Public demo mode (isolation between visitors, shared samples, rate limits, maintenance), full upload → list → ask → delete flow, validation, size/type limits, path traversal, error codes | No |
 | `tests/integration` | Real Gemini generation and embedding calls | Yes |
 
 OCR tests are skipped automatically if Tesseract isn't installed. Offline tests use a deterministic bag-of-words `FakeEmbedder` and a `FakeLLM` (see `tests/conftest.py`), so retrieval behaves realistically without API calls.
@@ -464,7 +560,7 @@ OCR tests are skipped automatically if Tesseract isn't installed. Offline tests 
 - [x] Project setup, config, health endpoint
 - [x] Gemini LLM integration
 - [x] PDF ingestion and chunking
-- [x] Embeddings + ChromaDB vector store
+- [x] Embeddings + vector store (ChromaDB, later Qdrant)
 - [x] Upload / list / delete endpoints
 - [x] Relevance-gated retrieval
 - [x] Grounded answers with page citations and fallbacks
@@ -473,7 +569,10 @@ OCR tests are skipped automatically if Tesseract isn't installed. Offline tests 
 - [x] Hybrid retrieval (BM25 + dense) and reranking
 - [x] RAG evaluation (retrieval metrics, fact recall, refusal accuracy, LLM judge)
 - [x] Web UI
-- [ ] Docker
+- [x] Overview questions (document outline)
+- [x] Public demo mode + Vercel deployment + CI
+- [ ] Streaming answers and chat memory
+- [ ] Fine-tuned embeddings / hallucination checker
 
 ---
 

@@ -84,6 +84,20 @@
   .docs button:hover { color: var(--ink); background: var(--shade); }
   .docs .confirm { font-weight: 600; color: var(--ink); }
   .empty { font-size: 14px; color: var(--graphite); margin: 0; }
+  .privacy { font-size: 12px; color: var(--graphite); margin: 8px 0 0; }
+  .docs .tag { font-size: 12px; color: var(--graphite); padding: 4px 6px; }
+
+  /* Example questions: one click asks them */
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .examples button {
+    font: 14px/1.3 var(--sans);
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    border-radius: 999px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  .examples button:hover { background: var(--marker); }
 
   /* ---------- Reading area (right) ---------- */
   main { display: flex; flex-direction: column; min-width: 0; }
@@ -173,13 +187,14 @@
   <section>
     <label class="drop" id="drop" tabindex="0">
       <input type="file" id="file" accept=".pdf,.docx,.txt,.md,.markdown" multiple>
-      <strong>Add documents</strong><br>Drop files here or click to choose. PDF, Word, text or Markdown.
+      <strong>Add documents</strong><br>Drop files here or click to choose. PDF, Word, text or Markdown<span id="sizeLimit"></span>.
     </label>
+    <p class="privacy" id="privacy" hidden></p>
     <p class="status" id="uploadStatus" role="status"></p>
   </section>
 
   <section>
-    <h2>Your documents</h2>
+    <h2>Documents</h2>
     <ul class="docs" id="docs"></ul>
     <p class="empty" id="noDocs" hidden>Nothing here yet. Add a document to start asking questions.</p>
   </section>
@@ -190,6 +205,7 @@
     <div class="intro" id="intro">
       <p>Ask anything about your documents. Every answer points to the page it came from.</p>
       <p class="hint">If the documents don't contain the answer, you'll be told so instead of getting a guess.</p>
+      <div class="examples" id="examples" aria-label="Example questions"></div>
     </div>
   </div>
 
@@ -250,8 +266,14 @@
       item.innerHTML = `
         <div><div class="name">${escapeHtml(doc.document_name)}</div>
         <div class="meta">${doc.chunks} ${doc.chunks === 1 ? "passage" : "passages"}</div></div>
-        <button type="button" aria-label="Delete ${escapeHtml(doc.document_name)}">Delete</button>`;
+        ${doc.shared
+          ? '<span class="tag">Sample</span>'
+          : `<button type="button" aria-label="Delete ${escapeHtml(doc.document_name)}">Delete</button>`}`;
+      list.appendChild(item);
+      scope.appendChild(new Option(doc.document_name, doc.document_name));
+
       const button = item.querySelector("button");
+      if (!button) continue;  // samples can't be deleted
       // Two-step delete instead of a browser confirm dialog
       button.addEventListener("click", () => {
         if (button.classList.contains("confirm")) return deleteDocument(doc.document_name);
@@ -259,10 +281,6 @@
         button.textContent = "Confirm delete";
         setTimeout(() => { button.classList.remove("confirm"); button.textContent = "Delete"; }, 4000);
       });
-      list.appendChild(item);
-
-      const option = new Option(doc.document_name, doc.document_name);
-      scope.appendChild(option);
     }
     scope.value = docs.some((d) => d.document_name === selected) ? selected : "";
   }
@@ -286,6 +304,11 @@
 
   async function uploadFiles(files) {
     for (const file of files) {
+      // Check size here: the server would reject it anyway, after a slow upload
+      if (config.max_upload_mb && file.size > config.max_upload_mb * 1024 * 1024) {
+        setStatus(`${file.name} is larger than ${config.max_upload_mb} MB. Try a smaller file.`, true);
+        continue;
+      }
       setStatus(`Reading ${file.name}…`);
       const form = new FormData();
       form.append("file", file);
@@ -428,6 +451,38 @@
     }
   });
 
+  // ---------- Page settings from the server ----------
+  let config = {};
+
+  async function loadConfig() {
+    try {
+      const response = await fetch("/config");
+      if (!response.ok) return;
+      config = await response.json();
+    } catch (_) {
+      return;  // keep defaults; loadDocuments reports connection problems
+    }
+    if (config.max_upload_mb) $("sizeLimit").textContent = `, up to ${config.max_upload_mb} MB`;
+    if (config.multi_user) {
+      const privacy = $("privacy");
+      privacy.textContent = `Your uploads are visible only in this browser and are deleted after ${config.upload_ttl_hours} hours.`;
+      privacy.hidden = false;
+      $("noDocs").textContent = "Nothing here yet. Add a document, or ask about the samples.";
+    }
+    const examples = $("examples");
+    for (const question of config.example_questions || []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = question;
+      button.addEventListener("click", () => {
+        questionBox.value = question;
+        $("askForm").requestSubmit();
+      });
+      examples.appendChild(button);
+    }
+  }
+
+  loadConfig();
   loadDocuments();
 </script>
 </body>

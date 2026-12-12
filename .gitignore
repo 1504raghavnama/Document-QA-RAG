@@ -32,5 +32,10 @@ Thumbs.db
 # Local data
 data/
 chroma/
+# Your private sample documents for the demo (index them with scripts/index_demo.py)
+demo_docs/
+
+# Vercel CLI
+.vercel/
 # Evaluation reports
 eval/results/

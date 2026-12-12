@@ -1,13 +1,13 @@
-# Runtime dependencies
+# Runtime dependencies (keep in sync with [project.dependencies] in pyproject.toml)
 fastapi==0.141.1
 uvicorn[standard]>=0.52
 pydantic>=2.13
 pydantic-settings>=2.15
 python-dotenv>=1.2
-python-multipart
-google-genai
-PyMuPDF
-chromadb>=1.5
-python-docx
-pytesseract
-Pillow
+python-multipart>=0.0.20
+google-genai>=3.9
+PyMuPDF>=1.26,<2  # 2.x adds ~150 MB of layout/ONNX extras we don't use
+qdrant-client>=1.15
+python-docx>=1.2
+pytesseract>=0.3.13
+Pillow>=11
