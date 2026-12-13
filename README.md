@@ -160,7 +160,7 @@ Document-QA-RAG/
 
 | Layer | Tool |
 |---|---|
-| Language | Python 3.10+ |
+| Language | Python 3.11+ |
 | API | FastAPI, Uvicorn, python-multipart |
 | Validation & settings | Pydantic v2, pydantic-settings |
 | File parsing | PyMuPDF (PDF), python-docx (Word) |
@@ -176,7 +176,7 @@ Document-QA-RAG/
 
 ### Prerequisites
 
-- Python **3.10+**
+- Python **3.11+**
 - A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/)
 - *(Optional, for scanned PDFs)* **Tesseract OCR**
   - Windows: install from the [UB Mannheim builds](https://github.com/UB-Mannheim/tesseract/wiki), then either add it to `PATH` or set `TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe` in `.env` (forward slashes, no quotes)

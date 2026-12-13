@@ -2,7 +2,7 @@
 name = "document-qa-rag"
 version = "0.3.0"
 description = "Document Question Answering Assistant built with Retrieval-Augmented Generation (RAG)."
-requires-python = ">=3.10"
+requires-python = ">=3.11"  # google-genai 3.x needs 3.11+
 # Vercel installs these when it deploys (requirements.txt lists the same packages for pip)
 dependencies = [
     "fastapi==0.141.1",
