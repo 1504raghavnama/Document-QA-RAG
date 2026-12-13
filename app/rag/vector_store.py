@@ -41,12 +41,43 @@ INDEXED_FIELDS = {
 }
 
 
+class KeywordCacheMixin:
+    """BM25 keyword index cached per store object, shared by every backend.
+
+    Subclasses provide `version` (bumped on each write), `count()` and `all_chunk_texts()`.
+    """
+
+    def _init_keyword_cache(self) -> None:
+        self.version = 0
+        self._bm25: BM25Index | None = None
+        self._bm25_key: tuple[int, int] | None = None
+        self._bm25_built_at = 0.0
+        self._lock = threading.Lock()
+
+    def keyword_index(self) -> BM25Index:
+        """BM25 index over all chunks, rebuilt only after the store changes.
+
+        The cache key combines this object's write counter with the stored chunk count,
+        and the index is also rebuilt at least every BM25_MAX_AGE_SECONDS, so changes made
+        by other server instances show up too.
+        """
+        with self._lock:
+            # Read the key BEFORE building: a write during the build triggers a rebuild next time
+            key = (self.version, self.count())
+            stale = time.monotonic() - self._bm25_built_at > BM25_MAX_AGE_SECONDS
+            if self._bm25 is None or self._bm25_key != key or stale:
+                self._bm25 = BM25Index().build(self.all_chunk_texts())
+                self._bm25_key = key
+                self._bm25_built_at = time.monotonic()
+            return self._bm25
+
+
 def point_id(owner: str, chunk_id: str) -> str:
     """Stable UUID per (owner, chunk): two visitors can upload files with the same name."""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{owner}/{chunk_id}"))
 
 
-class VectorStore:
+class VectorStore(KeywordCacheMixin):
     def __init__(
         self,
         path: str | Path | None = None,
@@ -80,12 +111,8 @@ class VectorStore:
         self.collection = collection_name
         self.is_cloud = bool(url)
 
-        # Bumped on every write so caches (e.g. the BM25 index) know to rebuild
-        self.version = 0
-        self._bm25: BM25Index | None = None
-        self._bm25_key: tuple[int, int] | None = None
-        self._bm25_built_at = 0.0
-        self._lock = threading.Lock()
+        # Write counter + cached BM25 index (see KeywordCacheMixin)
+        self._init_keyword_cache()
         self._ready = False  # collection + indexes checked in this process
 
     # ---------- Collection setup ----------
@@ -260,22 +287,6 @@ class VectorStore:
              p.payload.get("owner", LOCAL_OWNER))
             for p in self._scroll(self._filter(kind="text"))
         ]
-
-    def keyword_index(self) -> BM25Index:
-        """BM25 index over all chunks, rebuilt only after the store changes.
-
-        The cache key combines this object's write counter with the stored chunk count,
-        so changes made by another process (another Vercel instance) are noticed too.
-        """
-        with self._lock:
-            # Read the key BEFORE building: a write during the build triggers a rebuild next time
-            key = (self.version, self.count())
-            stale = time.monotonic() - self._bm25_built_at > BM25_MAX_AGE_SECONDS
-            if self._bm25 is None or self._bm25_key != key or stale:
-                self._bm25 = BM25Index().build(self.all_chunk_texts())
-                self._bm25_key = key
-                self._bm25_built_at = time.monotonic()
-            return self._bm25
 
     def list_documents(self, owners: list[str] | None = None) -> list[DocumentInfo]:
         """Documents visible to these owners, with chunk counts (outline chunks not counted)."""

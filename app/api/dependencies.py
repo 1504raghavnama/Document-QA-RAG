@@ -32,10 +32,17 @@ def get_embedding_service() -> EmbeddingService:
 
 @lru_cache
 def get_vector_store() -> VectorStore:
-    # Qdrant Cloud when configured (required on Vercel), else local files
-    if ON_VERCEL and not settings.qdrant_url:
+    # Upstash Vector or Qdrant Cloud when configured (one is required on Vercel), else local files
+    if ON_VERCEL and not settings.uses_cloud_index:
         # A per-instance /tmp index would silently lose uploads between requests
-        raise ConfigurationError("QDRANT_URL is not set. Add your Qdrant Cloud URL and key in Vercel's settings.")
+        raise ConfigurationError(
+            "No vector database is configured. Connect Upstash Vector to the Vercel project "
+            "(Storage → Upstash → Vector) or set QDRANT_URL and QDRANT_API_KEY."
+        )
+    if settings.upstash_vector_url:
+        from app.rag.upstash_store import UpstashVectorStore
+
+        return UpstashVectorStore(settings.upstash_vector_url, settings.upstash_vector_token)
     if settings.qdrant_url:
         return VectorStore(
             collection_name=settings.collection_name,

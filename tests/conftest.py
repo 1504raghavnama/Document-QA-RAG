@@ -63,6 +63,7 @@ def offline_settings(request, monkeypatch):
 
     monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "qdrant_url", "")
+    monkeypatch.setattr(settings, "upstash_vector_url", "")
     monkeypatch.setattr(settings, "multi_user", False)
 
 
@@ -86,12 +87,25 @@ def fake_llm() -> FakeLLM:
     return FakeLLM()
 
 
-@pytest.fixture
-def vector_store(tmp_path) -> VectorStore:
+@pytest.fixture(params=["qdrant", "upstash"])
+def vector_store(request, tmp_path):
+    """Every store test runs on both backends: local Qdrant and (faked) Upstash Vector."""
+    if request.param == "upstash":
+        from app.rag.upstash_store import UpstashVectorStore
+        from tests.fake_upstash import FakeUpstashIndex
+
+        yield UpstashVectorStore(index=FakeUpstashIndex())
+        return
     # A fresh on-disk Qdrant per test keeps state isolated
     store = VectorStore(tmp_path / "qdrant", collection_name="test")
     yield store
     store.client.close()
+
+
+def qdrant_only(store) -> None:
+    """Skip a test that checks Qdrant-specific behaviour."""
+    if not isinstance(store, VectorStore):
+        pytest.skip("Qdrant-specific")
 
 
 def make_chunk(text: str, name: str = "doc.pdf", page: int = 1, n: int = 1) -> DocumentChunk:

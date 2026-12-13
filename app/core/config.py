@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # --- Vector database: Qdrant Cloud when QDRANT_URL is set, else local files in DATA_DIR/qdrant ---
     qdrant_url: str = Field(default="", validation_alias="QDRANT_URL")
     qdrant_api_key: str = Field(default="", validation_alias="QDRANT_API_KEY")
+    # --- Or Upstash Vector (free without a card; Vercel's Upstash integration sets both) ---
+    upstash_vector_url: str = Field(default="", validation_alias="UPSTASH_VECTOR_REST_URL")
+    upstash_vector_token: str = Field(default="", validation_alias="UPSTASH_VECTOR_REST_TOKEN")
 
     # --- Public demo mode ---
     # Each browser gets a private library (+ shared sample documents).
@@ -108,8 +111,12 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _default_multi_user(self) -> "Settings":
         if "multi_user" not in self.model_fields_set:
-            self.multi_user = ON_VERCEL or bool(self.qdrant_url)
+            self.multi_user = ON_VERCEL or self.uses_cloud_index
         return self
+
+    @property
+    def uses_cloud_index(self) -> bool:
+        return bool(self.qdrant_url or self.upstash_vector_url)
 
     @property
     def upload_dir(self) -> Path:

@@ -16,8 +16,8 @@ def test_owner_filters_search_list_and_keywords(vector_store, fake_embedder):
     assert {h.document_name for h in hits} == {"a.pdf", "s.pdf"}
     assert len(hits) == 2  # u-2's copy is excluded
 
-    keyword_keys = {k for k, _ in vector_store.keyword_index().search("refund", 10, owners=["u-2"])}
-    assert keyword_keys == {point_id("u-2", "a.pdf-1-1")}
+    keyword_keys = [k for k, _ in vector_store.keyword_index().search("refund", 10, owners=["u-2"])]
+    assert len(keyword_keys) == 1 and point_id("u-2", "a.pdf-1-1") in keyword_keys[0]  # u-2's copy only
 
     assert [(d.document_name, d.shared) for d in vector_store.list_documents(owners=["u-1", DEMO_OWNER])] == [
         ("a.pdf", False), ("s.pdf", True)
@@ -93,13 +93,15 @@ def test_embedding_size_mismatch_gives_clear_error(vector_store):
     from app.core.exceptions import ConfigurationError
 
     vector_store.add_chunks([make_chunk("a", n=1)], [[0.1, 0.2, 0.3]])
-    with pytest.raises(ConfigurationError, match="3-dimensional"):
+    with pytest.raises(ConfigurationError, match="3-dimensional|stores 3"):
         vector_store.add_chunks([make_chunk("b", n=2)], [[0.1, 0.2, 0.3, 0.4]])
 
 
 def test_keyword_index_refreshes_after_max_age(vector_store, fake_embedder, monkeypatch):
     from app.rag import vector_store as vs
+    from tests.conftest import qdrant_only
 
+    qdrant_only(vector_store)  # needs two store objects on one database
     _add(vector_store, fake_embedder, [make_chunk("alpha", n=1)], owner="local")
     vector_store.keyword_index()
     # Another instance swaps the content without changing the count

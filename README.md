@@ -36,7 +36,7 @@ Upload PDFs, Word files, text or Markdown (even scanned PDFs), ask questions, an
 | OCR fallback for scanned PDF pages (Tesseract) | ✅ |
 | Word-aligned chunking with configurable size & overlap | ✅ |
 | Gemini embeddings (`gemini-embedding-001`) | ✅ |
-| Vector store: Qdrant (local files for development, Qdrant Cloud when deployed) | ✅ |
+| Vector store: Qdrant (local files for development, Qdrant Cloud) or Upstash Vector (serverless, free without a card) | ✅ |
 | Overview questions ("what topics does this cover?", "name of this unit") via a per-document outline | ✅ |
 | Public demo mode: private library per browser, shared sample documents, rate limits, auto-cleanup | ✅ |
 | One-click deploy to Vercel (+ daily maintenance cron) and GitHub Actions CI | ✅ |
@@ -244,8 +244,9 @@ Settings live in `app/core/config.py` and are read from environment variables or
 | `COLLECTION_NAME` | `documents` | Qdrant collection |
 | `QDRANT_URL` | *(empty)* | Qdrant Cloud cluster URL. Empty = local files in `DATA_DIR/qdrant` |
 | `QDRANT_API_KEY` | *(empty)* | Qdrant Cloud API key |
+| `UPSTASH_VECTOR_REST_URL` / `UPSTASH_VECTOR_REST_TOKEN` | *(empty)* | Upstash Vector index (added automatically by Vercel's Upstash integration). Takes priority over Qdrant |
 | `MAX_UPLOAD_MB` | `20` (`4` on Vercel) | Upload size limit (Vercel rejects bodies over 4.5 MB) |
-| `MULTI_USER` | `false` (`true` on Vercel or when `QDRANT_URL` is set) | [Public demo mode](#public-demo-mode) |
+| `MULTI_USER` | `false` (`true` on Vercel or when a cloud index is configured) | [Public demo mode](#public-demo-mode) |
 | `UPLOAD_TTL_HOURS` | `24` | Demo mode: visitor uploads are deleted after this |
 | `ASK_LIMIT_PER_HOUR` | `30` | Demo mode: questions per visitor per hour |
 | `UPLOAD_LIMIT_PER_HOUR` | `5` | Demo mode: uploads per visitor per hour |
@@ -490,9 +491,13 @@ Temporary Gemini errors (e.g. `503 UNAVAILABLE`, "model is experiencing high dem
 
 ## Deploy to Vercel
 
-The app runs on Vercel as one Python function. Vercel functions don't share a disk, so the index lives in **Qdrant Cloud**, and scanned pages are read with **Gemini vision** (Vercel has no Tesseract). Big documents are best indexed from your own computer as samples (step 5).
+The app runs on Vercel as one Python function. Vercel functions don't share a disk, so the index lives in a cloud vector database: **Upstash Vector** (easiest: added from inside Vercel, free, no card) or **Qdrant Cloud**, and scanned pages are read with **Gemini vision** (Vercel has no Tesseract). Big documents are best indexed from your own computer as samples (step 5).
 
-**1. Qdrant Cloud (free)**
+**1. Vector database: Upstash (recommended) or Qdrant**
+
+*Upstash Vector:* after importing the project (step 3), open it in Vercel → **Storage** → **Upstash** → **Vector** → create an index with **dimension 768** and metric **COSINE**, and connect it to the project. Vercel adds `UPSTASH_VECTOR_REST_URL` and `UPSTASH_VECTOR_REST_TOKEN` for you; skip `QDRANT_*` below.
+
+*Or Qdrant Cloud (free):*
 1. Sign up at [cloud.qdrant.io](https://cloud.qdrant.io) and create a **Free** cluster.
 2. Copy the cluster URL (`https://…cloud.qdrant.io`) and create an API key.
 

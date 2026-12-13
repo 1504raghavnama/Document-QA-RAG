@@ -23,7 +23,12 @@ from app.services.embedding_service import EmbeddingService
 from app.services.loaders import SUPPORTED_EXTENSIONS
 
 
-def open_store() -> VectorStore:
+def open_store():
+    if settings.upstash_vector_url:
+        from app.rag.upstash_store import UpstashVectorStore
+
+        print("Using Upstash Vector")
+        return UpstashVectorStore(settings.upstash_vector_url, settings.upstash_vector_token)
     if settings.qdrant_url:
         print(f"Using Qdrant Cloud: {settings.qdrant_url}")
         return VectorStore(collection_name=settings.collection_name, url=settings.qdrant_url,
